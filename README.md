@@ -1,0 +1,219 @@
+# Poster AR
+
+A web-only platform where a printed poster triggers a video with sound. Layers, 3D particles and wet-paint effects come to life around the poster, then the viewer can open a 3D room of media around them. There is no app to install and no QR code.
+
+Everything runs on free, open-source tools. There is no per-view fee and no required paid service. See [Costs and licences](#costs-and-licences).
+
+## What it does
+
+### For viewers (phone)
+
+1. **Start.** Tap Start and allow the camera. On iPhone, also allow motion.
+2. **Point at a poster.** When it is recognised there is an **"Experience detected" moment**: a scan sweeps over the print, the edges glow and the phone vibrates. Then the video starts on the poster with sound. Playback pauses when the poster leaves view and resumes when it comes back.
+3. **Depth and effects.** Layers float in front of or behind the poster. Effects are timed to the video and its beats:
+   - glowing embers with motion streaks;
+   - wispy smoke;
+   - glossy 3D bouncing balls and paint drops;
+   - **real paint motion**: the artwork swirls and smears like wet paint with raised, glossy relief, then heals.
+4. **3D photos.** Posters with a depth map bulge towards you and shift as you move the phone.
+5. **Enter experience.** A smooth switch into the room. The camera stays on and the poster's video carries straight on. Images and videos surround you as you turn. Use Recentre to fix drift.
+6. **Move things.** In the room, tap an item to pick it up. It follows where you look; tap again to place it. Closer, Farther, Smaller and Bigger adjust it. In "My drafts" mode the new layout is saved.
+
+### For creators (computer or phone, `#/editor`)
+
+- **Upload with checks.**
+  - Poster image: tracking data is built in your browser and graded good, fair or poor.
+  - Main video: MP4 with H.264. The codec is read from the file, so iPhone HEVC clips are caught. It must be 5–15 s long and at most 15 MB.
+  - Layers and room items: PNG, WebP or JPEG images, or MP4/WebM video.
+- **Make it 3D** (photos of people, paintings, objects). A free AI depth model runs on your device: Depth Anything V2 Small, Apache-2.0. The first use downloads about 25 MB once.
+  - **3D strength** turns the poster into real relief.
+  - **Cut out the subject** lifts the nearest person or object out as a pop-out layer.
+- **Grab and place in 3D** (the preview's Poster tab):
+  - drag a layer to move it;
+  - scroll over it to push it deeper or pull it closer;
+  - Shift+scroll to resize, Alt+scroll to rotate;
+  - drag empty space to orbit.
+- **Motion writing.** Choose "Draw a path" and drag on the poster. The layer follows your drawing at your speed, in time with the video.
+- **Room view** (the preview's Room tab). Stand in the middle and drag to look around. Drag items anywhere around you; scroll for distance, Shift+scroll for size.
+- **Analyse video and add effects.** This is free and runs in your browser. It finds beats, loud hits, fire-like warm flashes and where they happen, fast motion, scene cuts and the colour palette. It then writes a matching effect recipe for you to review.
+- **AI assistant.** Describe what you want ("embers where the fire appears", "float the logo top right"). It sees the poster, key video frames, beats and timing, then edits placement, motion and effects. Every change is checked, and you can undo it.
+  - **Ollama** (free, open models on your own computer): install [Ollama](https://ollama.com), then run `ollama pull qwen2.5vl:7b`. Any newer open model works too; pick it under Settings → Find models.
+  - **Any OpenAI-compatible server**: LM Studio, OpenRouter (including its free models), Groq or your own server.
+  - **Claude**, with your own Anthropic API key (paid). The default model is `claude-opus-5-5`, with automatic fallback if a request is declined.
+  - Keys are stored only in your browser.
+- **Claude Code / MCP.** Claude Code can connect to this project and edit posters with you (see below).
+- **Publish.** Download a content pack and deploy it (see below).
+
+### Gifts
+
+1. In the creator, choose **New gift** and add your video (up to 60 s and 24 MB) and a message.
+2. Choose **Make gift card**. The app prints the video's first frame inside a unique frame, with your message. When someone points a phone at the card, the video plays inside the frame.
+3. Share the **private gift link**. It opens only that gift and is not listed with your posters.
+4. For an object, put the link on an NFC tag and stick it on the gift. Chrome on Android can write the tag for you. The receiver taps the tag, then **No card? Open it here** plays the video in the room around them.
+5. Publish as usual (content pack, then deploy). Gifts go to `content/gifts/<id>/`.
+
+## How it was verified
+
+Run everything with `npm run check`.
+
+- **Type checks:** the app and the MCP server.
+- **Unit tests (`npm test`, 50 tests).** They cover:
+  - recipe safety: unknown effects, extra keys, out-of-range values and NaN are rejected;
+  - the AI change validator: it can't swap media, invent layers or go out of range;
+  - motion presets and hand-drawn paths;
+  - the particle simulation and its budget, and beat timing;
+  - the video-analysis rules;
+  - room orientation maths;
+  - tracking-file merging and the MP4 codec check;
+  - the sample content.
+- **MCP test (`npm run test:mcp`).** It talks to the server the way Claude Code does.
+- **End-to-end test (`npm run e2e`).** It runs the production build in real Chrome with a fake camera that shows a poster for 6 s, then a wall for 3 s. Covered steps:
+  - recognition, the detected moment, video with sound, pause on loss, resume;
+  - the seamless Enter and Exit: same camera, the video carries on;
+  - the room: drag, Recentre, and Move things (pick up, move, drop);
+  - camera release;
+  - the creator: tracking build, the real depth model, cut-out, bad files rejected;
+  - 3D drag and scroll-for-depth, motion writing, video analysis, recipe validation;
+  - room placement, the AI assistant (via a stand-in AI server), preview, pack download;
+  - scanning the draft after a reload.
+  - The run fails on any console error.
+
+**Still needs real phones.** Motion sensors, iPhone Safari, real lighting and glare, and print tests can't be simulated. Test on one Android phone and one iPhone before you rely on it.
+
+## Quick start
+
+Requirements: Node 18 or newer. Python 3 with Pillow is only needed to regenerate the sample content.
+
+```bash
+npm install
+npm run dev          # http://localhost:5173 (camera works on localhost)
+```
+
+Hold a sample poster up to your webcam, or show it on your phone screen. The images are in `public/content/*/poster.png`.
+
+### On your phone
+
+```bash
+npm run dev:phone    # HTTPS on your Wi-Fi network
+```
+
+1. Open the `Network: https://…` address on the phone, on the same Wi-Fi.
+2. Accept the self-signed certificate warning. Phones only allow the camera over HTTPS.
+3. Scan a printed sample poster.
+
+URL options:
+
+- `?debug`: shows the particle count.
+- `?tier=low` or `?tier=high`: forces the performance tier.
+- `?minCF=0.0005&beta=10`: tunes tracking smoothing.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run dev` / `dev:phone` | Development server (phone variant uses HTTPS on your network) |
+| `npm run build` | Type-check and build to `dist/` |
+| `npm test` | Unit tests |
+| `npm run test:mcp` | MCP server test |
+| `npm run e2e` | Browser test (after `npm run build`). Uses your installed Chrome or Edge; `CHROME_PATH` picks another. |
+| `npm run check` | All of the above |
+| `npm run sample` | Regenerate the sample posters, videos, layers, icons and tracking file |
+| `npm run deploy` | Build and deploy to Cloudflare Pages (free) |
+| `npm run mcp` | Start the MCP server by hand (Claude Code starts it for you) |
+
+## Deploy for free (Cloudflare Pages)
+
+1. Create a free Cloudflare account.
+2. Run `npx wrangler login` once. It opens your browser to sign in.
+3. Run `npm run deploy`. Your site goes live at `https://poster-ar.pages.dev`, or a similar address if that name is taken.
+
+Alternatively, connect the Git repository in the Cloudflare dashboard with build command `npm run build` and output folder `dist`.
+
+Notes:
+
+- The free plan allows files up to 25 MiB each. The 15 MB video limit stays under that.
+- `public/_headers` sets caching (a new manifest is always picked up) and camera/motion permissions.
+- The deployed site is HTTPS, so phones can use the camera.
+- The free AI assistant (Ollama) runs on the creator's own computer. To use it from the deployed site, start Ollama with `OLLAMA_ORIGINS=https://your-site.pages.dev`.
+
+## Publishing posters
+
+1. Make posters in the Creator. They are saved in that browser. Test them with **Scan my drafts**.
+2. Click **Download content pack** and unzip it into `public/`, replacing `public/content/`.
+3. Run `npm run deploy`.
+
+Tracking data is built once per poster when its image is uploaded. The pack joins those entries, so adding a poster never recompiles the others.
+
+## Claude Code and other MCP clients
+
+This folder includes `.mcp.json`, so Claude Code started here offers the `poster-ar` server automatically. To add it by hand, run:
+
+```bash
+claude mcp add poster-ar -- node node_modules/tsx/dist/cli.mjs scripts/mcp-server.ts
+```
+
+Tools:
+
+| Tool | What it does |
+|---|---|
+| `get_guide` | Units, ranges and the effect library |
+| `list_posters` | Lists the published posters |
+| `get_poster` | Shows one poster's editable state |
+| `validate_recipe` | Checks a recipe without saving it |
+| `edit_poster` | Saves effects, layer and room changes |
+
+Edits go to `public/content/manifest.json`, with a `.bak` copy kept, after the same checks as the in-app assistant. Media files can't be changed through it. Reload the scanner to see the changes. Use `--content <folder>` to edit another content folder.
+
+## How it is built
+
+| Part | Choice | Where |
+|---|---|---|
+| Site | React + Vite, PWA manifest (installable) | `src/main.tsx`, `src/App.tsx` |
+| Poster tracking | MindAR 1.2.5 core controller, pinned, with our own thin wrapper so the tracker stays replaceable | `src/ar/` |
+| Poster content | Video plane (flat or 3D relief), depth layers, effects and the detect moment. The same code runs the phone and the editor preview. | `src/scene/` |
+| Effects | Recipe schema, particle simulation (tested), streak and smoke sprites, lit 3D instanced drops, GPU wet-paint fluid | `src/effects/` |
+| Room | three.js over the camera feed, motion sensors, Recentre, Move things | `src/room/` |
+| Analysis | Free in-browser video/audio analysis, rule-based recipes, depth and cut-out | `src/analysis/` |
+| AI | Provider calls (Ollama, OpenAI-compatible, Claude SDK) and the shared change validator | `src/ai/` |
+| MCP | Dependency-free stdio JSON-RPC server | `scripts/mcp-server.ts` |
+| Content | Schemas, loader, drafts (IndexedDB), tracking files, upload checks, pack export | `src/content/` |
+
+**Units.** Positions are in poster widths: 1 is the poster's width, measured from its centre. x points right, y up and z towards the viewer. Room items use degrees and metres around the viewer.
+
+**Effect types.**
+
+- **Available:** `embers`, `smoke`, `elastic`, `droplets`, `paint`.
+- **Planned:** sparks, dust, rain, ribbons, shards, light-burst, shockwave. These are rejected until they are built.
+
+**Safety.** Recipes and AI output are data only. They are never code, and they are strictly validated before anything applies.
+
+## Known limits and next steps
+
+- **What can trigger it.** Image tracking recognises flat printed images: posters, photos and paintings. A physical 3D object can't be the trigger, but a printed photo of it can.
+- **Tracking file size.** It is about 700 KB per poster, so 50 posters would be about 35 MB to download. Phase 1's load-time and memory measurement still needs doing, and its result decides when Phase 6 (server-side recognition) starts.
+- **Room orientation.** In the room, items hold their direction but are not pinned to real walls. Walking around items needs WebXR (Phase 5, Android only).
+- **Depth on moving video.** Depth and cut-outs come from the still poster image. If the video moves the subject a lot, keep 3D strength low.
+- **Not built yet:**
+  - sign-in and accounts, and the Workers/D1/R2 API (Phase 4) — until then, publishing is the content pack;
+  - moderation;
+  - WebXR walking mode;
+  - server-side recognition.
+
+## Costs and licences
+
+Runtime libraries, all free to use:
+
+- three.js (MIT)
+- MindAR (MIT)
+- React (MIT)
+- zod (MIT)
+- fflate (MIT)
+- @msgpack/msgpack (ISC)
+- transformers.js (Apache-2.0) with Depth Anything V2 Small (Apache-2.0)
+- @anthropic-ai/sdk (MIT)
+
+**Paid only if you choose it:** the Claude assistant, on your own API key. The Ollama and OpenRouter free-model routes cost nothing.
+
+Development tools such as Vite, Vitest, Puppeteer, tsx and ffmpeg-static stay on your computer and are not shipped to viewers. The sample posters, videos and sounds were generated by `scripts/make_sample.py`, so they are original and free to use.
+
+`stubs/canvas` is an empty stand-in for a Node-only MindAR dependency that needs native compilers to install. The browser never uses it.

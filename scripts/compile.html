@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head><meta charset="utf-8" /><title>compile targets</title></head>
+  <body>
+    <script type="module">
+      // Used only by scripts/compile-targets.mjs, through the dev server.
+      import { compileTarget, detailReport, mergeTargets } from '/src/content/targets.ts';
+      window.compileAll = async (urls) => {
+        const singles = [];
+        const reports = [];
+        for (const u of urls) {
+          const { data } = await compileTarget(u);
+          singles.push(data);
+          reports.push(detailReport(data));
+        }
+        const merged = mergeTargets(singles);
+        let bin = '';
+        for (let i = 0; i < merged.length; i++) bin += String.fromCharCode(merged[i]);
+        return { base64: btoa(bin), reports };
+      };
+      window.compileReady = true;
+    </script>
+  </body>
+</html>

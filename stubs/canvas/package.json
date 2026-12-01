@@ -1,0 +1,7 @@
+{
+  "name": "canvas",
+  "version": "2.11.2",
+  "description": "Empty stand-in. mind-ar lists node-canvas for its Node-only offline compiler, which this project does not use; the browser build never imports it.",
+  "main": "index.js",
+  "license": "MIT"
+}

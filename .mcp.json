@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "poster-ar": {
+      "command": "node",
+      "args": ["node_modules/tsx/dist/cli.mjs", "scripts/mcp-server.ts"]
+    }
+  }
+}

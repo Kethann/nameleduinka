@@ -1,0 +1,836 @@
+{
+  "version": 1,
+  "targets": "targets.mind",
+  "posters": [
+    {
+      "id": "ember-night",
+      "title": "Ember Night",
+      "image": "ember-night/poster.png",
+      "aspect": 1.5,
+      "video": {
+        "src": "ember-night/video.mp4",
+        "loop": true
+      },
+      "layers": [
+        {
+          "id": "frame",
+          "kind": "image",
+          "src": "ember-night/frame.png",
+          "x": 0,
+          "y": 0,
+          "z": -0.15,
+          "width": 1.12,
+          "opacity": 0.9,
+          "motion": {
+            "preset": "fade",
+            "start": 0,
+            "duration": 4,
+            "loop": true,
+            "amount": 0.5
+          }
+        },
+        {
+          "id": "badge",
+          "kind": "image",
+          "src": "ember-night/badge.png",
+          "x": 0,
+          "y": -0.55,
+          "z": 0.12,
+          "width": 0.7,
+          "motion": {
+            "preset": "flyIn",
+            "start": 0.5,
+            "duration": 1.5,
+            "loop": false,
+            "amount": 0.25
+          }
+        },
+        {
+          "id": "star",
+          "kind": "image",
+          "src": "ember-night/star.png",
+          "x": 0.32,
+          "y": 0.5,
+          "z": 0.35,
+          "width": 0.22,
+          "rotation": 12,
+          "motion": {
+            "preset": "float",
+            "start": 0,
+            "duration": 3,
+            "loop": true,
+            "amount": 0.04
+          }
+        }
+      ],
+      "room": {
+        "items": [
+          {
+            "id": "main-video",
+            "kind": "video",
+            "src": "ember-night/video.mp4",
+            "azimuth": 0,
+            "elevation": 5,
+            "distance": 3,
+            "width": 1.6,
+            "sound": true
+          },
+          {
+            "id": "card1",
+            "kind": "image",
+            "src": "ember-night/card1.png",
+            "azimuth": 70,
+            "elevation": 0,
+            "distance": 3,
+            "width": 1.8,
+            "motion": {
+              "preset": "float",
+              "duration": 4,
+              "amount": 0.08
+            }
+          },
+          {
+            "id": "card2",
+            "kind": "image",
+            "src": "ember-night/card2.png",
+            "azimuth": -70,
+            "elevation": 0,
+            "distance": 3,
+            "width": 1.8,
+            "motion": {
+              "preset": "drift",
+              "duration": 6,
+              "amount": 0.15
+            }
+          },
+          {
+            "id": "card3",
+            "kind": "image",
+            "src": "ember-night/card3.png",
+            "azimuth": 145,
+            "elevation": 10,
+            "distance": 3.5,
+            "width": 2
+          },
+          {
+            "id": "card4",
+            "kind": "image",
+            "src": "ember-night/card4.png",
+            "azimuth": -145,
+            "elevation": -5,
+            "distance": 3.5,
+            "width": 2,
+            "motion": {
+              "preset": "scale",
+              "duration": 3,
+              "amount": 0.05
+            }
+          },
+          {
+            "id": "sky-star",
+            "kind": "image",
+            "src": "ember-night/star.png",
+            "azimuth": 20,
+            "elevation": 45,
+            "distance": 4,
+            "width": 0.8,
+            "motion": {
+              "preset": "float",
+              "duration": 5,
+              "amount": 0.2
+            }
+          }
+        ]
+      },
+      "recipe": {
+        "version": 1,
+        "beats": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "effects": [
+          {
+            "id": "embers-burst",
+            "type": "embers",
+            "time": {
+              "start": 3,
+              "end": 7.5
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.62
+            },
+            "spread": {
+              "direction": [
+                0,
+                0.6,
+                1
+              ],
+              "cone": 35,
+              "distance": 1.6,
+              "depth": 1
+            },
+            "look": {
+              "colors": [
+                "#fff3b0",
+                "#ff9a1f",
+                "#d9310b",
+                "#3a0a00"
+              ],
+              "size": 0.018,
+              "rate": 90,
+              "glow": 0.9,
+              "opacity": 1
+            },
+            "physics": {
+              "speed": 0.55,
+              "gravity": -0.05,
+              "drag": 0.6,
+              "turbulence": 0.6,
+              "elasticity": 0,
+              "lifetime": 2.4
+            },
+            "audio": {
+              "sizeBoost": 0.6,
+              "speedBoost": 0.4,
+              "burst": 25
+            }
+          },
+          {
+            "id": "smoke-rise",
+            "type": "smoke",
+            "time": {
+              "start": 3.5,
+              "end": 8
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.55
+            },
+            "spread": {
+              "direction": [
+                0,
+                1,
+                0.3
+              ],
+              "cone": 25,
+              "distance": 1.2,
+              "depth": 0.6
+            },
+            "look": {
+              "colors": [
+                "#4a4744",
+                "#1e1d1c"
+              ],
+              "size": 0.09,
+              "rate": 7,
+              "glow": 0,
+              "opacity": 0.2
+            },
+            "physics": {
+              "speed": 0.12,
+              "gravity": -0.08,
+              "drag": 0.4,
+              "turbulence": 0.25,
+              "elasticity": 0,
+              "lifetime": 3.5
+            },
+            "audio": {
+              "sizeBoost": 0,
+              "speedBoost": 0,
+              "burst": 0
+            }
+          },
+          {
+            "id": "paint-swirl",
+            "type": "paint",
+            "time": {
+              "start": 2.6,
+              "end": 6.5
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.5
+            },
+            "spread": {
+              "direction": [
+                0.3,
+                1,
+                0
+              ],
+              "cone": 120,
+              "distance": 1,
+              "depth": 1
+            },
+            "look": {
+              "colors": [
+                "#ff7a18",
+                "#ffd23f",
+                "#d7263d"
+              ],
+              "size": 0.07,
+              "rate": 6,
+              "glow": 0,
+              "opacity": 0.35
+            },
+            "physics": {
+              "speed": 0.9,
+              "gravity": 0.4,
+              "drag": 1.2,
+              "turbulence": 1.2,
+              "elasticity": 0,
+              "lifetime": 2.5
+            },
+            "audio": {
+              "sizeBoost": 0.5,
+              "speedBoost": 0.6,
+              "burst": 3
+            }
+          },
+          {
+            "id": "paint-drops",
+            "type": "droplets",
+            "time": {
+              "start": 3,
+              "end": 6
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.48
+            },
+            "spread": {
+              "direction": [
+                0,
+                0.8,
+                1
+              ],
+              "cone": 50,
+              "distance": 2,
+              "depth": 1
+            },
+            "look": {
+              "colors": [
+                "#ffb000",
+                "#ff5a1f",
+                "#b3001b"
+              ],
+              "size": 0.035,
+              "rate": 10,
+              "glow": 0,
+              "opacity": 1
+            },
+            "physics": {
+              "speed": 0.9,
+              "gravity": 1.6,
+              "drag": 0.2,
+              "turbulence": 0.1,
+              "elasticity": 0.25,
+              "lifetime": 2.2
+            },
+            "audio": {
+              "sizeBoost": 0.3,
+              "speedBoost": 0.5,
+              "burst": 8
+            }
+          },
+          {
+            "id": "bouncy-drops",
+            "type": "elastic",
+            "time": {
+              "start": 0.5,
+              "end": 3
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.2
+            },
+            "spread": {
+              "direction": [
+                0,
+                0.4,
+                1
+              ],
+              "cone": 40,
+              "distance": 2,
+              "depth": 0.8
+            },
+            "look": {
+              "colors": [
+                "#7df9ff",
+                "#3c6dff"
+              ],
+              "size": 0.03,
+              "rate": 14,
+              "glow": 0.3,
+              "opacity": 1
+            },
+            "physics": {
+              "speed": 0.6,
+              "gravity": 1.4,
+              "drag": 0.1,
+              "turbulence": 0,
+              "elasticity": 0.65,
+              "lifetime": 3
+            },
+            "audio": {
+              "sizeBoost": 0.3,
+              "speedBoost": 0,
+              "burst": 4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ocean-pulse",
+      "title": "Ocean Pulse",
+      "image": "ocean-pulse/poster.png",
+      "aspect": 1.5,
+      "video": {
+        "src": "ocean-pulse/video.mp4",
+        "loop": true
+      },
+      "layers": [
+        {
+          "id": "frame",
+          "kind": "image",
+          "src": "ocean-pulse/frame.png",
+          "x": 0,
+          "y": 0,
+          "z": -0.15,
+          "width": 1.12,
+          "opacity": 0.9,
+          "motion": {
+            "preset": "fade",
+            "start": 0,
+            "duration": 4,
+            "loop": true,
+            "amount": 0.5
+          }
+        },
+        {
+          "id": "badge",
+          "kind": "image",
+          "src": "ocean-pulse/badge.png",
+          "x": 0,
+          "y": -0.55,
+          "z": 0.12,
+          "width": 0.7,
+          "motion": {
+            "preset": "flyIn",
+            "start": 0.5,
+            "duration": 1.5,
+            "loop": false,
+            "amount": 0.25
+          }
+        },
+        {
+          "id": "star",
+          "kind": "image",
+          "src": "ocean-pulse/star.png",
+          "x": 0.32,
+          "y": 0.5,
+          "z": 0.35,
+          "width": 0.22,
+          "rotation": 12,
+          "motion": {
+            "preset": "float",
+            "start": 0,
+            "duration": 3,
+            "loop": true,
+            "amount": 0.04
+          }
+        }
+      ],
+      "room": {
+        "items": [
+          {
+            "id": "main-video",
+            "kind": "video",
+            "src": "ocean-pulse/video.mp4",
+            "azimuth": 0,
+            "elevation": 5,
+            "distance": 3,
+            "width": 1.6,
+            "sound": true
+          },
+          {
+            "id": "card1",
+            "kind": "image",
+            "src": "ocean-pulse/card1.png",
+            "azimuth": 70,
+            "elevation": 0,
+            "distance": 3,
+            "width": 1.8,
+            "motion": {
+              "preset": "float",
+              "duration": 4,
+              "amount": 0.08
+            }
+          },
+          {
+            "id": "card2",
+            "kind": "image",
+            "src": "ocean-pulse/card2.png",
+            "azimuth": -70,
+            "elevation": 0,
+            "distance": 3,
+            "width": 1.8,
+            "motion": {
+              "preset": "drift",
+              "duration": 6,
+              "amount": 0.15
+            }
+          },
+          {
+            "id": "card3",
+            "kind": "image",
+            "src": "ocean-pulse/card3.png",
+            "azimuth": 145,
+            "elevation": 10,
+            "distance": 3.5,
+            "width": 2
+          },
+          {
+            "id": "card4",
+            "kind": "image",
+            "src": "ocean-pulse/card4.png",
+            "azimuth": -145,
+            "elevation": -5,
+            "distance": 3.5,
+            "width": 2,
+            "motion": {
+              "preset": "scale",
+              "duration": 3,
+              "amount": 0.05
+            }
+          },
+          {
+            "id": "sky-star",
+            "kind": "image",
+            "src": "ocean-pulse/star.png",
+            "azimuth": 20,
+            "elevation": 45,
+            "distance": 4,
+            "width": 0.8,
+            "motion": {
+              "preset": "float",
+              "duration": 5,
+              "amount": 0.2
+            }
+          }
+        ]
+      },
+      "recipe": {
+        "version": 1,
+        "beats": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "effects": [
+          {
+            "id": "bubbles",
+            "type": "elastic",
+            "time": {
+              "start": 0.2,
+              "end": 7.8
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.85
+            },
+            "spread": {
+              "direction": [
+                0,
+                1,
+                0.6
+              ],
+              "cone": 30,
+              "distance": 1.4,
+              "depth": 0.7
+            },
+            "look": {
+              "colors": [
+                "#c8f4ff",
+                "#3fa9ff"
+              ],
+              "size": 0.025,
+              "rate": 8,
+              "glow": 0.6,
+              "opacity": 0.9
+            },
+            "physics": {
+              "speed": 0.3,
+              "gravity": -0.15,
+              "drag": 0.3,
+              "turbulence": 0.4,
+              "elasticity": 0.5,
+              "lifetime": 4
+            },
+            "audio": {
+              "sizeBoost": 0.5,
+              "speedBoost": 0.2,
+              "burst": 6
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "neon-garden",
+      "title": "Neon Garden",
+      "image": "neon-garden/poster.png",
+      "aspect": 1.5,
+      "video": {
+        "src": "neon-garden/video.mp4",
+        "loop": true
+      },
+      "layers": [
+        {
+          "id": "frame",
+          "kind": "image",
+          "src": "neon-garden/frame.png",
+          "x": 0,
+          "y": 0,
+          "z": -0.15,
+          "width": 1.12,
+          "opacity": 0.9,
+          "motion": {
+            "preset": "fade",
+            "start": 0,
+            "duration": 4,
+            "loop": true,
+            "amount": 0.5
+          }
+        },
+        {
+          "id": "badge",
+          "kind": "image",
+          "src": "neon-garden/badge.png",
+          "x": 0,
+          "y": -0.55,
+          "z": 0.12,
+          "width": 0.7,
+          "motion": {
+            "preset": "flyIn",
+            "start": 0.5,
+            "duration": 1.5,
+            "loop": false,
+            "amount": 0.25
+          }
+        },
+        {
+          "id": "star",
+          "kind": "image",
+          "src": "neon-garden/star.png",
+          "x": 0.32,
+          "y": 0.5,
+          "z": 0.35,
+          "width": 0.22,
+          "rotation": 12,
+          "motion": {
+            "preset": "float",
+            "start": 0,
+            "duration": 3,
+            "loop": true,
+            "amount": 0.04
+          }
+        }
+      ],
+      "room": {
+        "items": [
+          {
+            "id": "main-video",
+            "kind": "video",
+            "src": "neon-garden/video.mp4",
+            "azimuth": 0,
+            "elevation": 5,
+            "distance": 3,
+            "width": 1.6,
+            "sound": true
+          },
+          {
+            "id": "card1",
+            "kind": "image",
+            "src": "neon-garden/card1.png",
+            "azimuth": 70,
+            "elevation": 0,
+            "distance": 3,
+            "width": 1.8,
+            "motion": {
+              "preset": "float",
+              "duration": 4,
+              "amount": 0.08
+            }
+          },
+          {
+            "id": "card2",
+            "kind": "image",
+            "src": "neon-garden/card2.png",
+            "azimuth": -70,
+            "elevation": 0,
+            "distance": 3,
+            "width": 1.8,
+            "motion": {
+              "preset": "drift",
+              "duration": 6,
+              "amount": 0.15
+            }
+          },
+          {
+            "id": "card3",
+            "kind": "image",
+            "src": "neon-garden/card3.png",
+            "azimuth": 145,
+            "elevation": 10,
+            "distance": 3.5,
+            "width": 2
+          },
+          {
+            "id": "card4",
+            "kind": "image",
+            "src": "neon-garden/card4.png",
+            "azimuth": -145,
+            "elevation": -5,
+            "distance": 3.5,
+            "width": 2,
+            "motion": {
+              "preset": "scale",
+              "duration": 3,
+              "amount": 0.05
+            }
+          },
+          {
+            "id": "sky-star",
+            "kind": "image",
+            "src": "neon-garden/star.png",
+            "azimuth": 20,
+            "elevation": 45,
+            "distance": 4,
+            "width": 0.8,
+            "motion": {
+              "preset": "float",
+              "duration": 5,
+              "amount": 0.2
+            }
+          }
+        ]
+      },
+      "recipe": {
+        "version": 1,
+        "beats": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "effects": [
+          {
+            "id": "living-paint",
+            "type": "paint",
+            "time": {
+              "start": 1,
+              "end": 7
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.45
+            },
+            "spread": {
+              "direction": [
+                1,
+                0.2,
+                0
+              ],
+              "cone": 180,
+              "distance": 1,
+              "depth": 0.8
+            },
+            "look": {
+              "colors": [
+                "#ff50b4"
+              ],
+              "size": 0.09,
+              "rate": 3,
+              "glow": 0,
+              "opacity": 0
+            },
+            "physics": {
+              "speed": 0.7,
+              "gravity": 0.2,
+              "drag": 0.9,
+              "turbulence": 1.6,
+              "elasticity": 0,
+              "lifetime": 2
+            },
+            "audio": {
+              "sizeBoost": 0.4,
+              "speedBoost": 0.5,
+              "burst": 2
+            }
+          },
+          {
+            "id": "neon-embers",
+            "type": "embers",
+            "time": {
+              "start": 1,
+              "end": 7.5
+            },
+            "origin": {
+              "u": 0.5,
+              "v": 0.47
+            },
+            "spread": {
+              "direction": [
+                0,
+                0.5,
+                1
+              ],
+              "cone": 60,
+              "distance": 1.5,
+              "depth": 1
+            },
+            "look": {
+              "colors": [
+                "#ffffff",
+                "#ff50b4",
+                "#7a3cff",
+                "#120020"
+              ],
+              "size": 0.014,
+              "rate": 40,
+              "glow": 1,
+              "opacity": 1
+            },
+            "physics": {
+              "speed": 0.45,
+              "gravity": -0.05,
+              "drag": 0.5,
+              "turbulence": 0.8,
+              "elasticity": 0,
+              "lifetime": 2.2
+            },
+            "audio": {
+              "sizeBoost": 0.5,
+              "speedBoost": 0.4,
+              "burst": 15
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
