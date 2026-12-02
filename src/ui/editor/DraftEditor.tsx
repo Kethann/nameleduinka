@@ -23,6 +23,10 @@ import { Check, FilePick, Messages, MotionFields, Slider } from './fields';
 import { Preview } from './Preview';
 import { AssistantPanel } from './AssistantPanel';
 import { GiftSection } from './GiftSection';
+import { entranceFor } from '../../scene/entrance';
+import { isPhotoDemo } from '../../content/photoDemo';
+import { InkPalette } from './InkPalette';
+import type { InkFlowMode } from '../../effects/inkFlow';
 
 const MAX_LAYERS = 12;
 const MAX_ROOM_ITEMS = 24;
@@ -48,6 +52,11 @@ export function DraftEditor({ draft, onChange, onDelete }: {
   const [compiling, setCompiling] = useState<number | null>(null);
   const [busyVideo, setBusyVideo] = useState(false);
   const [recipeText, setRecipeText] = useState(() => (p.recipe ? JSON.stringify(p.recipe, null, 2) : ''));
+  // Keep the text box in step with the effects, however they changed (AI helper,
+  // undo, one-tap picks), so "Check and apply" never puts back stale effects.
+  useEffect(() => {
+    setRecipeText(p.recipe ? JSON.stringify(p.recipe, null, 2) : '');
+  }, [p.recipe]);
   const [recipeErrors, setRecipeErrors] = useState<string[]>([]);
   const [recipeInfo, setRecipeInfo] = useState<string | null>(null);
   const [analysing, setAnalysing] = useState<{ pct: number; label: string } | null>(null);
@@ -80,6 +89,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
     if (d.poster.unlisted) return 'gift';
     if (!d.files[d.poster.image] || !d.target) return 'picture';
     if (!d.files[d.poster.video.src]) return 'video';
+    if (isPhotoDemo(d)) return 'video';
     return 'layers';
   });
 
@@ -190,6 +200,9 @@ export function DraftEditor({ draft, onChange, onDelete }: {
     setCompiling(0);
     try {
       const { data } = await compileTarget(file, (pct) => setCompiling(pct));
+      const report = detailReport(data);
+      if (report.level === 'poor') warnings.push('This picture is not ready to scan reliably. Choose a more detailed image before printing.');
+      else if (report.level === 'fair') warnings.push('Test this picture from its real print before sharing it.');
       const path = `${latest.current.id}/poster.${fileExtension(file)}`;
       const files = { ...latest.current.files };
       delete files[latest.current.poster.image];
@@ -427,12 +440,13 @@ export function DraftEditor({ draft, onChange, onDelete }: {
   const jumpTo = (id: StepId) => {
     setOpenStep(id);
     window.requestAnimationFrame(() => {
-      void document.getElementById(`step-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      // Jump immediately: animated scrolling can move a control under the next tap.
+      void document.getElementById(`step-${id}`)?.scrollIntoView({ block: 'start', behavior: 'auto' });
     });
   };
   const jumpToAi = () => {
     const panel = document.getElementById('ai-helper');
-    void panel?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    void panel?.scrollIntoView({ block: 'start', behavior: 'auto' });
     panel?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
   };
 
@@ -471,7 +485,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
           {problems.length > 0 ? (
             <p className="status todo">Next: {problems[0]}</p>
           ) : (
-            <p className="status ready">Ready. Scan it from “My drafts”, or publish it.</p>
+            <p className="status ready">Ready to scan or publish.</p>
           )}
         </header>
 
@@ -501,7 +515,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
               onOpen={() => toggle('picture')}
               onNext={nextAfter('picture')}
             >
-              <p className="hint">Upload exactly what you will print. Detailed pictures are recognised fastest.</p>
+              <p className="hint">Upload your printed picture. More detail helps scanning.</p>
               <FilePick label={draft.files[p.image] ? 'Replace picture' : 'Upload picture'} accept="image/png,image/jpeg,image/webp" onFile={onPosterImage} disabled={compiling !== null} />
               {compiling !== null && (
                 <div className="progress" role="progressbar" aria-valuenow={Math.round(compiling)} aria-valuemin={0} aria-valuemax={100}>
@@ -510,9 +524,21 @@ export function DraftEditor({ draft, onChange, onDelete }: {
                 </div>
               )}
               {detail && (
-                <p className={'msg ' + (detail.level === 'good' ? 'ok' : detail.level === 'fair' ? 'warn' : 'error')}>
-                  Tracking detail: {detail.level}. {detail.message}
-                </p>
+                <div className={'scan-assessment ' + detail.level} role="status">
+                  <div className="scan-assessment-head">
+                    <strong>Tracking detail: {detail.level}</strong>
+                    <span>{detail.score}/100 target quality</span>
+                  </div>
+                  <p>{detail.message}</p>
+                  <details className="fine">
+                    <summary>Scan details</summary>
+                    <dl>
+                      <div><dt>Recognition features</dt><dd>{detail.matchPoints}</dd></div>
+                      <div><dt>Tracking features</dt><dd>{detail.trackPoints}</dd></div>
+                    </dl>
+                    <p className="scan-advice">{detail.advice}</p>
+                  </details>
+                </div>
               )}
               <Messages {...imageMsg} />
 
@@ -571,11 +597,56 @@ export function DraftEditor({ draft, onChange, onDelete }: {
               onNext={nextAfter('video')}
             >
               <p className="hint">
-                MP4, {LIMITS.videoMinSeconds} to {LIMITS.videoMaxSeconds} seconds, up to {mb(LIMITS.videoMaxBytes)}. Its first frame
-                should match the picture.
+                MP4 · {LIMITS.videoMinSeconds}–{LIMITS.videoMaxSeconds} seconds · up to {mb(LIMITS.videoMaxBytes)}.
               </p>
               <FilePick label={busyVideo ? 'Checking…' : draft.files[p.video.src] ? 'Replace video' : 'Upload video'} accept="video/mp4" onFile={onMainVideo} disabled={busyVideo} />
               <Check label="Loop the video" checked={p.video.loop} onChange={(v) => updatePoster({ video: { ...p.video, loop: v } })} />
+              <div className="field">
+                <label htmlFor="video-entrance">Video reveal</label>
+                <select id="video-entrance" value={entranceFor(p).style} onChange={(e) => updatePoster({
+                  video: { ...p.video, entrance: { ...entranceFor(p), style: e.target.value as 'ink' | 'brush' | 'none' } },
+                })}>
+                  <option value="ink">Flowing ink</option>
+                  <option value="brush">Brush strokes</option>
+                  <option value="none">Plain video</option>
+                </select>
+              </div>
+              {entranceFor(p).style !== 'none' && (
+                <>
+                  <InkPalette src={urls[p.image]} />
+                  <div className="field">
+                    <label htmlFor="ink-flow">Ink flow</label>
+                    <select id="ink-flow" value={entranceFor(p).flow?.mode ?? (entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed')}
+                      onChange={(e) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
+                        flow: { ...entranceFor(p).flow, size: entranceFor(p).flow?.size ?? 1, mode: e.target.value as InkFlowMode } } } })}>
+                      <option value="mixed">Mixed flows</option>
+                      <option value="pour">Heavy pours</option>
+                      <option value="ribbon">Wide ribbons</option>
+                      <option value="splash">Fine splashes</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="ink-finish">Paint finish</label>
+                    <select id="ink-finish" value={entranceFor(p).flow?.finish ?? 'wet'}
+                      onChange={(e) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
+                        flow: { mode: entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed', size: 1,
+                          ...entranceFor(p).flow, finish: e.target.value as 'wet' | 'satin' | 'matte' } } } })}>
+                      <option value="wet">Wet gloss</option>
+                      <option value="satin">Soft satin</option>
+                      <option value="matte">Matte paint</option>
+                    </select>
+                  </div>
+                  <Slider label="Flow size" value={entranceFor(p).flow?.size ?? 1} min={0.4} max={1.6} step={0.1}
+                    onChange={(size) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
+                      flow: { ...entranceFor(p).flow, mode: entranceFor(p).flow?.mode ?? (entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed'), size } } } })} />
+                  <p className="hint">Picture colours lift, curl and settle as the video opens. Replay to see changes.</p>
+                  <Slider label="Reveal time" value={entranceFor(p).duration} min={0.6} max={4} step={0.1} unit="s"
+                    onChange={(duration) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p), duration } } })} />
+                  <Slider label="Forward lift" value={entranceFor(p).lift} min={0} max={0.2} step={0.01}
+                    onChange={(lift) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p), lift } } })} />
+                  <p className="hint">For subject depth, use Picture → Make it 3D, then add cut-out layers.</p>
+                </>
+              )}
               <Messages {...videoMsg} />
             </Step>
           </>
@@ -591,8 +662,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
           onNext={nextAfter('layers')}
         >
           <p className="hint">
-            Add cut-outs, stickers or clips that float in front of or behind the picture. Then drag them in the preview; scroll
-            over one to bring it nearer.
+            Add images or clips, then drag to place them in the preview.
           </p>
           <div className="row wrap">
             <FilePick label="Add image layer" accept="image/png,image/webp,image/jpeg" disabled={p.layers.length >= MAX_LAYERS} onFile={(f) => addMedia('image', 'layer', f)} />
@@ -741,8 +811,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
           onOpen={() => toggle('room')}
         >
           <p className="hint">
-            After “Enter experience”, these float around the viewer over the live camera. The front is where the picture was. Use
-            the preview’s Room tab to drag them anywhere.
+            Place media around the viewer in the Room preview. The scanned picture marks the front.
           </p>
           <div className="row wrap">
             <FilePick label="Add image" accept="image/png,image/webp,image/jpeg" disabled={p.room.items.length >= MAX_ROOM_ITEMS} onFile={(f) => addMedia('image', 'room', f)} />
@@ -813,6 +882,8 @@ export function DraftEditor({ draft, onChange, onDelete }: {
           onSelectItem={setSelectedItem}
           onItemPatch={patchItemById}
         />
+      </aside>
+      <aside className="draft-assistant">
         <AssistantPanel poster={p} files={draft.files} onApply={(next) => update({ poster: next })} />
       </aside>
     </div>

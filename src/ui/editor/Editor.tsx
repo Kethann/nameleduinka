@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { deleteDraft, draftProblems, listDrafts, saveDraft, type Draft } from '../../content/drafts';
 import { buildContentPack } from '../../content/exportPack';
 import { giftId } from '../../gift/card';
+import { isPhotoDemo, loadPhotoDemo, PHOTO_CREDIT } from '../../content/photoDemo';
 import { DraftEditor } from './DraftEditor';
 import './editor.css';
 
@@ -50,6 +51,8 @@ export default function Editor() {
   const [error, setError] = useState<string | null>(null);
   const [save, setSave] = useState<SaveState>('saved');
   const [exporting, setExporting] = useState(false);
+  const [importingPhoto, setImportingPhoto] = useState(false);
+  const photoBusy = useRef(false);
   const timers = useRef(new Map<string, number>());
   const pending = useRef(new Map<string, Draft>());
 
@@ -122,6 +125,30 @@ export default function Editor() {
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function importPhoto() {
+    if (!drafts || photoBusy.current) return;
+    const existing = drafts.find(isPhotoDemo);
+    if (existing) { setSelected(existing.id); return; }
+    if (drafts.length >= MAX_POSTERS) {
+      setError('Delete a poster to make room for the photo demo.');
+      return;
+    }
+    photoBusy.current = true;
+    setImportingPhoto(true);
+    setError(null);
+    try {
+      const d = await loadPhotoDemo(new Set(drafts.map((x) => x.id)));
+      await saveDraft(d);
+      setDrafts((all) => [...(all ?? []), d]);
+      setSelected(d.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      photoBusy.current = false;
+      setImportingPhoto(false);
     }
   }
 
@@ -199,11 +226,15 @@ export default function Editor() {
               </button>
             );
           })}
-          <button className="primary" onClick={() => void create()} disabled={!drafts || drafts.length >= MAX_POSTERS}>
+          <button className="primary" onClick={() => void create()} disabled={!drafts || importingPhoto || drafts.length >= MAX_POSTERS}>
             + New poster
           </button>
-          <button onClick={() => void create(true)} disabled={!drafts || drafts.length >= MAX_POSTERS}>
+          <button onClick={() => void create(true)} disabled={!drafts || importingPhoto || drafts.length >= MAX_POSTERS}>
             🎁 New gift
+          </button>
+          <button onClick={() => void importPhoto()} disabled={!drafts || importingPhoto}
+            data-testid="photo-demo" aria-busy={importingPhoto}>
+            {importingPhoto ? 'Loading photo…' : 'Try real photo'}
           </button>
           <p className="muted small">
             {drafts?.length ?? 0} of {MAX_POSTERS} posters
@@ -221,6 +252,25 @@ export default function Editor() {
           </p>
         </nav>
         <main className="draft-area">
+          {current && isPhotoDemo(current) && (
+            <aside className="photo-demo-guide" aria-label="Photo demo guide">
+              <div>
+                <strong>A real photo, brought to life</strong>
+                <p>Tap Replay reveal. Picture colours flow out as ink. Try different flows and sizes in Video.</p>
+                <details>
+                  <summary>About this demo &amp; how to scan</summary>
+                  <p>The 8-second silent clip gently zooms this photograph; it is not filmed footage.
+                    The palette-coloured streams and forward lift are live effects. A free model estimated the photo's depth; this is not a full 3D scene.
+                    Adjust or remove the relief in Picture → Make it 3D.</p>
+                  <p>Open the original picture on another screen or print it. On this device, choose Scan my drafts and point the camera at it.</p>
+                  <p>Photo by <a href={PHOTO_CREDIT} target="_blank" rel="noreferrer">Marlon Martinez / Pexels</a>.</p>
+                </details>
+              </div>
+              <a className="button-link" href={`${import.meta.env.BASE_URL}demo/photo/picture.jpg`} target="_blank" rel="noreferrer">
+                Open scan picture
+              </a>
+            </aside>
+          )}
           {current ? (
             <DraftEditor key={current.id} draft={current} onChange={onChange} onDelete={() => void remove(current.id)} />
           ) : (

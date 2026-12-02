@@ -7,7 +7,7 @@ import { loadGift } from '../content/gift';
 import { roomItemSchema, type RoomItem } from '../content/schema';
 import type { Poster } from '../content/schema';
 import { cameraProblem, describeCameraError, requestMotionPermission, type CameraHandle } from '../lib/device';
-import { RoomEngine, prepareRoomVideos, type LookMode } from '../room/RoomEngine';
+import { RoomEngine, prepareRoomVideos, type LookMode, type RoomViewMode } from '../room/RoomEngine';
 import { createVideoElement, parkInDom } from '../scene/media';
 
 type Source = 'published' | 'drafts';
@@ -74,6 +74,8 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
   const [detected, setDetected] = useState<Poster | null>(null);
   const [soundBlocked, setSoundBlocked] = useState(false);
   const [lookMode, setLookMode] = useState<LookMode>('drag');
+  const [roomView, setRoomView] = useState<RoomViewMode>('camera');
+  const [roomCameraReady, setRoomCameraReady] = useState(false);
   const [arranging, setArranging] = useState(false);
   const [held, setHeld] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -274,7 +276,10 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
       const room = new RoomEngine(stage, items, videos, camera);
       roomRef.current = room;
       setLookMode(room.mode);
+      setRoomView(room.viewMode);
+      setRoomCameraReady(!!camera?.stream.active);
       room.onModeChange = setLookMode;
+      room.onViewChange = setRoomView;
       room.onHeldChange = setHeld;
       room.onLayoutChange = (placed) => {
         if (source !== 'drafts' || giftId) return;
@@ -284,7 +289,9 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
       };
       setPhase({ kind: 'room', poster });
       void room.start().then(({ camera: ok }) => {
-        if (!ok && roomRef.current === room) showToast('No camera: showing a plain background');
+        if (roomRef.current !== room) return;
+        setRoomCameraReady(ok);
+        if (!ok) showToast('Camera unavailable. Hand mode is ready.');
       });
     } catch (e) {
       console.error(e);
@@ -425,7 +432,7 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
             <div className="detected" role="status" data-testid="detected">
               <span className="detected-ring" aria-hidden />
               <span className="detected-text">
-                Experience detected
+                Match verified
                 <strong>{detected.title}</strong>
               </span>
             </div>
@@ -433,7 +440,7 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
           {!current && !detected && (
             <div className="scan-hint" data-testid="scan-hint">
               <div className="scan-frame" aria-hidden />
-              <p>Point at a poster</p>
+              <p>Point at the exact picture</p>
             </div>
           )}
           <div className="hud-bottom">
@@ -450,7 +457,8 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
             )}
             {canEnter && (
               <button className="primary big" onClick={enterRoom} data-testid="enter-room">
-                Enter experience
+                {/* Out of view: say which poster's experience this opens. */}
+                {current || !lastPoster ? 'Enter experience' : `Enter ${lastPoster.title}`}
               </button>
             )}
           </div>
@@ -460,8 +468,19 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
 
       {phase.kind === 'room' && (
         <div className="hud">
-          <div className="hud-top">
+          <div className="hud-top room-top">
             <span className="chip">{phase.poster.title}</span>
+            <div className="room-mode-switch" role="group" aria-label="Room view">
+              <button className={roomView === 'camera' ? 'primary' : 'secondary'} aria-pressed={roomView === 'camera'}
+                disabled={!roomCameraReady} data-testid="room-camera"
+                title={roomCameraReady ? 'Show your real surroundings' : 'Camera is loading or unavailable'}
+                onClick={() => roomRef.current?.setViewMode('camera')}>Camera mode</button>
+              <button className={roomView === 'hand' ? 'primary' : 'secondary'} aria-pressed={roomView === 'hand'}
+                data-testid="room-hand" onClick={() => roomRef.current?.setViewMode('hand')}>Hand mode</button>
+            </div>
+            {roomView === 'hand' && <span className="room-mode-note">
+              Simulated room{roomCameraReady ? ' · Camera stays active for quick switching' : ' · No camera needed'}
+            </span>}
           </div>
           <p className="room-hint">
             {arranging

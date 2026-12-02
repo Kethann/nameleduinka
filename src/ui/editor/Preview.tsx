@@ -74,6 +74,9 @@ export function Preview(props: PreviewProps) {
     roomScene: THREE.Scene;
     roomViews: RoomView[];
     roomPrint: MediaPlane | null;
+    roomLook: { yaw: number; pitch: number };
+    resetPosterView: () => void;
+    framedImage: string | null;
   } | null>(null);
 
   // ---- one renderer for the lifetime of the panel ------------------------------
@@ -138,6 +141,7 @@ export function Preview(props: PreviewProps) {
 
     const video = createVideoElement(null, { loop: true, muted: false });
     parkInDom(video);
+    const look = { yaw: 0, pitch: 0 };
 
     const state = {
       scene,
@@ -148,9 +152,21 @@ export function Preview(props: PreviewProps) {
       roomScene,
       roomViews: [] as RoomView[],
       roomPrint: null as MediaPlane | null,
+      roomLook: look,
+      framedImage: null as string | null,
+      resetPosterView: () => {
+        const p = propsRef.current.poster;
+        const flow = p && !p.video.rect && p.video.entrance?.style !== 'none';
+        const padding = flow ? (p.video.entrance?.flow?.size ?? 1) * 0.9 : 0.2;
+        const height = (p?.aspect ?? 1.5) + padding;
+        const width = 1 + padding;
+        const distance = Math.max(height, width / Math.max(0.1, camera.aspect)) / (2 * Math.tan(camera.fov * Math.PI / 360));
+        camera.position.set(0, 0, Math.max(2.5, distance + (flow ? 0.65 : 0.15)));
+        controls.target.set(0, 0, 0);
+        controls.update();
+      },
     };
     world.current = state;
-    const look = { yaw: 0, pitch: 0 };
 
     // ---- pointer interaction ----
     const raycaster = new THREE.Raycaster();
@@ -477,6 +493,10 @@ export function Preview(props: PreviewProps) {
       w.frame = null;
     }
     if (!poster) return;
+    if (w.framedImage !== poster.image) {
+      w.resetPosterView();
+      w.framedImage = poster.image;
+    }
     // The printed poster, just behind the video: what the camera will see.
     const print = new MediaPlane({ kind: 'image', src: poster.image, transparent: false, fixedAspect: poster.aspect });
     print.mesh.position.z = -0.002;
@@ -534,12 +554,27 @@ export function Preview(props: PreviewProps) {
   }, [props.drawingFor]);
 
   const content = () => world.current?.content ?? null;
+  const resetRoomView = () => {
+    const look = world.current?.roomLook;
+    if (!look) return;
+    look.yaw = 0;
+    look.pitch = 0;
+    setHint('Facing the scanned picture. Drag to look around.');
+  };
 
   return (
     <div className="preview">
       <div className="preview-tabs" role="tablist" aria-label="Preview">
         {(['poster', 'room'] as const).map((v) => (
-          <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}>
+          <button
+            key={v}
+            role="tab"
+            aria-selected={view === v}
+            onClick={() => {
+              setView(v);
+              if (v === 'room') resetRoomView();
+            }}
+          >
             {v === 'poster' ? 'Poster' : 'Room (turn around)'}
           </button>
         ))}
@@ -548,7 +583,7 @@ export function Preview(props: PreviewProps) {
         {webglError && <p className="error-text">{webglError}</p>}
         {!poster && view === 'poster' && <p className="muted overlay-note">Upload a poster image and video to preview.</p>}
         {view === 'room' && props.roomItems.length === 0 && (
-          <p className="muted overlay-note">Add images or videos in “5. Room” to place them here.</p>
+          <p className="muted overlay-note">Add media in the Room step to see it here.</p>
         )}
         {hint && (
           <p key={hint} className="preview-hint" onAnimationEnd={() => setHint(null)}>
@@ -557,33 +592,51 @@ export function Preview(props: PreviewProps) {
         )}
       </div>
       <div className="preview-bar">
-        <button
-          className="primary"
-          disabled={!poster}
-          onClick={() => {
-            const c = content();
-            if (!c) return;
-            if (playing) c.pause();
-            else void c.play();
-          }}
-        >
-          {playing ? 'Pause' : 'Play'}
-        </button>
-        <button
-          disabled={!poster}
-          onClick={() => {
-            const w = world.current;
-            if (w) w.video.currentTime = 0;
-          }}
-        >
-          Restart
-        </button>
-        <span className="muted time">{time}</span>
-        <span className="muted small">
-          {view === 'poster'
-            ? 'Drag a layer to move it · scroll: depth · Shift+scroll: size · Alt+scroll: rotate · drag empty space to orbit'
-            : 'Drag to look around · drag an item to place it · scroll: distance · Shift+scroll: size'}
-        </span>
+        <div className="preview-actions">
+          <button
+            className="primary"
+            disabled={!poster}
+            onClick={() => {
+              const c = content();
+              if (!c) return;
+              if (playing) c.pause();
+              else void c.play();
+            }}
+          >
+            {playing ? 'Pause' : 'Play'}
+          </button>
+          <button
+            disabled={!poster}
+            onClick={() => {
+              const w = world.current;
+              if (w) w.video.currentTime = 0;
+            }}
+          >
+            Restart
+          </button>
+          <button onClick={() => view === 'room' ? resetRoomView() : world.current?.resetPosterView()}
+            title="Face the scanned picture again">Face front</button>
+          {view === 'poster' && (
+            <button disabled={!poster} onClick={() => {
+              const c = content();
+              if (!c) return;
+              c.mainVideo.currentTime = 0;
+              c.replayEntrance();
+              void c.play();
+            }}>Replay reveal</button>
+          )}
+          <span className="muted time" aria-live="polite">
+            {time}
+          </span>
+        </div>
+        <details className="preview-controls">
+          <summary>Preview controls</summary>
+          <p>
+            {view === 'poster'
+              ? 'Drag a layer to move it · scroll: depth · Shift+scroll: size · Alt+scroll: rotate · drag empty space to orbit'
+              : 'Drag to look around · drag an item to place it · scroll: distance · Shift+scroll: size'}
+          </p>
+        </details>
       </div>
     </div>
   );

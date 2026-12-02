@@ -9,18 +9,23 @@ Everything runs on free, open-source tools. There is no per-view fee and no requ
 ### For viewers (phone)
 
 1. **Start.** Tap Start and allow the camera. On iPhone, also allow motion.
-2. **Point at a poster.** When it is recognised there is an **"Experience detected" moment**: a scan sweeps over the print, the edges glow and the phone vibrates. Then the video starts on the poster with sound. Playback pauses when the poster leaves view and resumes when it comes back.
+2. **Point at a poster.** A match sends glossy ink streams and drops out of the picture while its video opens through a painted edge. Stream colours come from the printed picture's palette, not the UI or video. Pours, ribbons and splashes have different widths, speeds and forward depth. Plain video keeps the original scan sweep; reduced-motion mode skips the entrance animation. Playback pauses when the poster leaves view and resumes without restarting the reveal.
 3. **Depth and effects.** Layers float in front of or behind the poster. Effects are timed to the video and its beats:
    - glowing embers with motion streaks;
    - wispy smoke;
    - glossy 3D bouncing balls and paint drops;
    - **real paint motion**: the artwork swirls and smears like wet paint with raised, glossy relief, then heals.
 4. **3D photos.** Posters with a depth map bulge towards you and shift as you move the phone.
-5. **Enter experience.** A smooth switch into the room. The camera stays on and the poster's video carries straight on. Images and videos surround you as you turn. Use Recentre to fix drift.
+5. **Enter experience.** The poster's video carries straight on, with two switchable views:
+   - **Camera mode:** virtual media over your real surroundings; turn the phone to look around (or drag if motion sensors are unavailable).
+   - **Hand mode:** the same media positions in a simulated 3D room; swipe or drag to look around 360°. Phone motion does not steer this mode. The room is a backdrop, not a reconstruction of your surroundings.
+   - Switching preserves the media and playback. An open camera stays active but hidden in Hand mode for quick switching/back-to-scanner; the UI discloses this. If camera access fails, Hand mode still works. Exit/Stop releases the camera when leaving the viewer session. Use Recentre to face forward.
 6. **Move things.** In the room, tap an item to pick it up. It follows where you look; tap again to place it. Closer, Farther, Smaller and Bigger adjust it. In "My drafts" mode the new layout is saved.
 
 ### For creators (computer or phone, `#/editor`)
 
+- **Try real photo.** Loads a ready-to-scan mountain-lake photograph, an eight-second silent zoom animation, an ink reveal and two room items. Tap **Replay reveal** below the preview. **Open scan picture** gives you the target to print or show on a second screen; use **Scan my drafts** on the device where you imported it. Reopening the demo preserves your edits. It uses one draft slot and never replaces existing projects.
+  - This is a real [photograph by Marlon Martinez / Pexels](https://www.pexels.com/photo/lake-near-mountains-1494708/), not generated imagery. The clip is made from the still, not filmed footage. A precomputed Depth Anything V2 Small map adds subtle estimated relief, not full 3D reconstruction; adjust or remove it under Picture → Make it 3D. See `public/demo/photo/CREDITS.md`; rebuild local demo assets with `node scripts/build-photo-demo.mjs` (downloads the free depth model when building, not when importing).
 - **Upload with checks.**
   - Poster image: tracking data is built in your browser and graded good, fair or poor.
   - Main video: MP4 with H.264. The codec is read from the file, so iPhone HEVC clips are caught. It must be 5–15 s long and at most 15 MB.
@@ -28,6 +33,11 @@ Everything runs on free, open-source tools. There is no per-view fee and no requ
 - **Make it 3D** (photos of people, paintings, objects). A free AI depth model runs on your device: Depth Anything V2 Small, Apache-2.0. The first use downloads about 25 MB once.
   - **3D strength** turns the poster into real relief.
   - **Cut out the subject** lifts the nearest person or object out as a pop-out layer.
+- **Video reveal.** Under Video, choose Flowing ink, Brush strokes or Plain video. Adjust Reveal time (0.6–4 s) and Forward lift (0–0.2 poster widths). Use **Replay reveal** to test and **Face front** to reset the preview angle. The painted edge crops a small part of the video; choose Plain video when every edge must remain visible. Gift-card windows stay plain by default.
+  - **Picture colours / Ink flow.** The palette is extracted locally from the picture. Choose Mixed flows, Heavy pours, Wide ribbons or Fine splashes and adjust Flow size (0.4–1.6). Streams start on actual source-colour pixels, with subtle nearby-colour marbling. Twisting curves lift in waves, spread, then settle back into the picture as the video opens. They do not cover the video indefinitely. Lower-end devices use fewer segments and drops.
+  - **Paint finish.** Choose Wet gloss, Soft satin or Matte paint. Changes preserve your chosen flow and size; older drafts default to wet gloss. Pause freezes the geometry and Replay reveal repeats the motion. See [reference adaptation notes](docs/liquid-paint-reference.md) for the Gemini sample analysis and the distinction between its simulated walls and our live-camera placements.
+  - These are animated procedural liquid meshes with glossy lighting, not a physically accurate fluid solver or a reproduction of the stock-photo reference. If an external image blocks pixel access (CORS), the editor explains that colours cannot be read and streams are omitted; upload the image locally to fix it. No unrelated fallback colours are substituted.
+  - This is a procedural ink entrance with relief, not automatic cinematic 3D reconstruction. Depth maps come from the still poster, not each moving video frame. Separate foreground cut-outs are needed for a layered scene like the reference.
 - **Grab and place in 3D** (the preview's Poster tab):
   - drag a layer to move it;
   - scroll over it to push it deeper or pull it closer;
@@ -57,7 +67,7 @@ Everything runs on free, open-source tools. There is no per-view fee and no requ
 Run everything with `npm run check`.
 
 - **Type checks:** the app and the MCP server.
-- **Unit tests (`npm test`, 50 tests).** They cover:
+- **Unit tests (`npm test`, 61 tests).** They cover:
   - recipe safety: unknown effects, extra keys, out-of-range values and NaN are rejected;
   - the AI change validator: it can't swap media, invent layers or go out of range;
   - motion presets and hand-drawn paths;
@@ -66,6 +76,7 @@ Run everything with `npm run check`.
   - room orientation maths;
   - tracking-file merging and the MP4 codec check;
   - the sample content.
+  - reveal settings, safe bounds and animation timing.
 - **MCP test (`npm run test:mcp`).** It talks to the server the way Claude Code does.
 - **End-to-end test (`npm run e2e`).** It runs the production build in real Chrome with a fake camera that shows a poster for 6 s, then a wall for 3 s. Covered steps:
   - recognition, the detected moment, video with sound, pause on loss, resume;
@@ -76,6 +87,7 @@ Run everything with `npm run check`.
   - 3D drag and scroll-for-depth, motion writing, video analysis, recipe validation;
   - room placement, the AI assistant (via a stand-in AI server), preview, pack download;
   - scanning the draft after a reload.
+  - ink/brush replay and pause/resume, the living-paint boundary, and responsive section navigation at 360, 768, 1024 and 1400 px.
   - The run fails on any console error.
 
 **Still needs real phones.** Motion sensors, iPhone Safari, real lighting and glare, and print tests can't be simulated. Test on one Android phone and one iPhone before you rely on it.
@@ -131,7 +143,7 @@ Alternatively, connect the Git repository in the Cloudflare dashboard with build
 
 Notes:
 
-- The free plan allows files up to 25 MiB each. The 15 MB video limit stays under that.
+- The free plan allows files up to 25 MiB each. The 15 MB video limit stays under that. The build stops with a clear message if any built file is too big, and it leaves out the unused 27 MB AI runtime file (the depth model's runtime loads from the free jsDelivr CDN instead).
 - `public/_headers` sets caching (a new manifest is always picked up) and camera/motion permissions.
 - The deployed site is HTTPS, so phones can use the camera.
 - The free AI assistant (Ollama) runs on the creator's own computer. To use it from the deployed site, start Ollama with `OLLAMA_ORIGINS=https://your-site.pages.dev`.

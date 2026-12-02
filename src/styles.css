@@ -1,21 +1,19 @@
 /*
-  Poster AR: a print studio.
-  Two risograph inks (fluoro pink, medium blue) on deep aubergine. The one loud
-  element is the misregistered two-ink headline; everything else stays quiet.
+  Poster AR: dark studio surfaces with pink actions and blue focus accents.
 */
 :root {
-  --ink: #1c1424; /* aubergine background */
-  --ink-2: #251b30; /* raised surfaces */
-  --ink-3: #31253f; /* inputs, wells */
-  --rule: #43355a; /* hairlines */
-  --paper: #f6effc; /* text */
-  --muted: #b3a5c4;
-  --pink: #ff5aa5; /* riso fluorescent pink: primary actions */
-  --pink-ink: #2a0717;
-  --blue: #4d7cff; /* riso medium blue: selection, focus, scanning */
-  --error: #ff8a8a;
-  --warn: #ffd166;
-  --ok: #7be3b0;
+  --ink: #0c0a10; /* near-black canvas */
+  --ink-2: #19151f; /* raised panels */
+  --ink-3: #292231; /* inputs, wells */
+  --rule: #594c69; /* visible control boundaries */
+  --paper: #f5f1fa;
+  --muted: #c0b4cf;
+  --pink: #c9a4ff; /* violet action accent */
+  --pink-ink: #1d102d;
+  --blue: #9cbbff;
+  --error: #ff9baa;
+  --warn: #f2ca80;
+  --ok: #83dcb3;
 
   /* Older names still used by some components. */
   --bg: var(--ink);
@@ -37,7 +35,7 @@
   --step-4: clamp(2.6rem, 9vw, 4.2rem);
 
   color-scheme: dark;
-  font-family: 'Bricolage Grotesque Variable', 'Segoe UI', system-ui, sans-serif;
+  font-family: 'Segoe UI', system-ui, sans-serif;
   font-optical-sizing: auto;
   font-size: 16px;
   line-height: 1.5;
@@ -57,6 +55,10 @@ body,
   height: 100%;
 }
 
+html {
+  overflow-x: hidden;
+}
+
 body {
   overscroll-behavior: none;
 }
@@ -65,7 +67,7 @@ h1,
 h2,
 h3,
 h4 {
-  font-weight: 700;
+  font-weight: 650;
   letter-spacing: -0.01em;
   line-height: 1.15;
 }
@@ -111,10 +113,10 @@ button.primary {
   color: var(--pink-ink);
 }
 button.primary:hover:not(:disabled) {
-  border-color: #ffd0e6;
+  border-color: var(--paper);
 }
 button.secondary {
-  background: rgba(37, 27, 48, 0.86);
+  background: rgba(25, 31, 40, 0.94);
   backdrop-filter: blur(10px);
 }
 button.ghost {
@@ -132,7 +134,7 @@ button.big {
 }
 button.danger {
   background: transparent;
-  border-color: #6b2b45;
+  border-color: #a65d70;
   color: var(--error);
 }
 
@@ -308,11 +310,35 @@ a.link {
   align-items: center;
   gap: 10px;
 }
+.hud-top.room-top {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.room-top > .chip { max-width: 100%; overflow-wrap: anywhere; }
+.room-mode-switch { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.room-mode-switch button { min-height: 44px; padding: 9px 13px; }
+.room-mode-note {
+  max-width: min(100%, 330px);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgb(12 10 16 / 85%);
+  color: #ddd4e8;
+  font-size: 12px;
+  line-height: 1.4;
+}
 .hud-bottom {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
+}
+.hud-bottom > button {
+  /* Long poster titles: keep the button on screen and on one line. */
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hud-bottom.row {
   flex-direction: row;

@@ -155,7 +155,7 @@ class SpriteView {
 
 const envCache = new WeakMap<THREE.WebGLRenderer, THREE.Texture>();
 /** A soft studio environment for reflections, made once per renderer. */
-function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
   let env = envCache.get(renderer);
   if (!env) {
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -341,6 +341,10 @@ export class RecipePlayer {
   /** The poster has 3D relief: the paint surface sits on it. */
   setRelief(depth: THREE.Texture, amount: number) {
     this.paint?.setRelief(depth, amount);
+  }
+
+  setInkStyle(style: 'ink' | 'brush' | 'none') {
+    if (this.paint) this.paint.mesh.material.uniforms.uInkStyle!.value = style === 'ink' ? 1 : style === 'brush' ? 2 : 0;
   }
 
   reset() {

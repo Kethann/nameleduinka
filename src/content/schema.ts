@@ -86,6 +86,19 @@ export const roomItemSchema = z.object({
 });
 export type RoomItem = z.infer<typeof roomItemSchema>;
 
+export const entranceSchema = z.object({
+  style: z.enum(['ink', 'brush', 'none']),
+  duration: num(0.6, 4).default(1.8),
+  /** Forward lift in poster widths; prepared depth maps add their own relief. */
+  lift: num(0, 0.2).default(0.06),
+  flow: z.object({
+    mode: z.enum(['mixed', 'pour', 'ribbon', 'splash']).default('mixed'),
+    size: num(0.4, 1.6).default(1),
+    finish: z.enum(['wet', 'satin', 'matte']).optional(),
+  }).optional(),
+});
+export type Entrance = z.infer<typeof entranceSchema>;
+
 export const posterSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'id: lowercase letters, digits and dashes'),
   title: z.string().min(1).max(120),
@@ -96,6 +109,7 @@ export const posterSchema = z.object({
   video: z.object({
     src: mediaSrc,
     loop: z.boolean().default(true),
+    entrance: entranceSchema.optional(),
     /**
      * Where the video sits on the print, in poster widths (centre x/y, width,
      * height). Omitted = the video covers the whole poster. Gift cards use this:

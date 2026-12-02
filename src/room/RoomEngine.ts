@@ -4,6 +4,7 @@ import { openBackCamera, pixelRatio, resetFeedStyle, stopStream, type CameraHand
 import { createVideoElement, MediaPlane, parkInDom, releaseVideo } from '../scene/media';
 import { evalMotion, type MotionState } from '../scene/motion';
 import { applyYawOffset, deviceQuaternion, roomPosition, screenAngle, yawOf } from './orientation';
+import { VirtualRoom } from './VirtualRoom';
 
 /**
  * Create and start the room's videos. Call this synchronously inside the
@@ -53,6 +54,7 @@ interface ItemView {
 }
 
 export type LookMode = 'sensor' | 'drag';
+export type RoomViewMode = 'camera' | 'hand';
 
 const DEG = 180 / Math.PI;
 const TAP_SLOP = 10; // px a finger may move and still count as a tap
@@ -75,6 +77,8 @@ export class RoomEngine {
   private elapsed = 0;
   private disposed = false;
   private readonly resizeObserver: ResizeObserver;
+  private readonly virtualRoom: VirtualRoom;
+  private view: RoomViewMode = 'camera';
 
   // Orientation.
   private readonly rawQ = new THREE.Quaternion();
@@ -98,6 +102,7 @@ export class RoomEngine {
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
 
   onModeChange: ((mode: LookMode) => void) | null = null;
+  onViewChange: ((mode: RoomViewMode) => void) | null = null;
   /** Called when an item is picked up (id) or put down (null). */
   onHeldChange: ((id: string | null) => void) | null = null;
   /** Called with the full, updated layout whenever an item is placed. */
@@ -121,6 +126,9 @@ export class RoomEngine {
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.domElement.className = 'ar-canvas room-canvas';
     container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.dataset.viewMode = this.view;
+    this.virtualRoom = new VirtualRoom(items);
+    this.scene.add(this.virtualRoom.group);
 
     for (const original of items) {
       const item = { ...original };
@@ -169,18 +177,40 @@ export class RoomEngine {
       if (this.disposed) stopStream(this.stream);
       return { camera: true };
     } catch {
-      this.cameraVideo.remove();
+      if (!this.disposed) this.setViewMode('hand');
       return { camera: false };
     }
   }
 
   get mode(): LookMode {
-    return this.haveSensor ? 'sensor' : 'drag';
+    return this.view === 'camera' && this.haveSensor ? 'sensor' : 'drag';
+  }
+
+  get viewMode(): RoomViewMode { return this.view; }
+
+  /** Change only the backdrop/control method. No media reloads, room-item transforms or camera reopen. */
+  setViewMode(mode: RoomViewMode) {
+    if (this.disposed || mode === this.view) return;
+    this.drop(); // Commit held placement before changing input methods.
+    this.pointer = null;
+    if (mode === 'hand') {
+      this.euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+      this.dragYaw = this.euler.y;
+      this.dragPitch = clamp(this.euler.x, -1.4, 1.4);
+    }
+    this.view = mode;
+    this.virtualRoom.group.visible = mode === 'hand';
+    this.scene.background = mode === 'hand' ? new THREE.Color(0x14131c) : null;
+    // Keep the existing stream warm for instant switching and scanner handoff; disclose this in the UI.
+    this.cameraVideo.style.visibility = mode === 'hand' ? 'hidden' : '';
+    this.renderer.domElement.dataset.viewMode = mode;
+    this.onModeChange?.(this.mode);
+    this.onViewChange?.(mode);
   }
 
   /** Make the current view direction "straight ahead" again (fixes gyro drift). */
   recentre() {
-    if (this.haveSensor) this.yawOffset = yawOf(this.rawQ);
+    if (this.mode === 'sensor') this.yawOffset = yawOf(this.rawQ);
     else {
       this.dragYaw = 0;
       this.dragPitch = 0;
@@ -253,7 +283,7 @@ export class RoomEngine {
     deviceQuaternion(e.alpha, e.beta, e.gamma, screenAngle(), this.rawQ);
     if (!this.haveSensor) {
       this.haveSensor = true;
-      this.onModeChange?.('sensor');
+      this.onModeChange?.(this.mode);
     }
     if (this.needsInitialCentre) {
       this.needsInitialCentre = false;
@@ -268,7 +298,7 @@ export class RoomEngine {
 
   private onPointerMove = (e: PointerEvent) => {
     const p = this.pointer;
-    if (!p || e.pointerId !== p.id || this.haveSensor) return;
+    if (!p || e.pointerId !== p.id || this.mode === 'sensor') return;
     const perPx = (this.camera.fov * Math.PI) / 180 / Math.max(1, this.container.clientHeight);
     this.dragYaw += (e.clientX - p.x) * perPx;
     this.dragPitch = clamp(this.dragPitch + (e.clientY - p.y) * perPx, -1.4, 1.4);
@@ -293,7 +323,7 @@ export class RoomEngine {
     const dt = Math.min(this.clock.getDelta(), 0.1);
     this.elapsed += dt;
 
-    if (this.haveSensor) applyYawOffset(this.rawQ, this.yawOffset, this.camera.quaternion);
+    if (this.mode === 'sensor') applyYawOffset(this.rawQ, this.yawOffset, this.camera.quaternion);
     else this.camera.quaternion.setFromEuler(this.euler.set(this.dragPitch, this.dragYaw, 0, 'YXZ'));
 
     // A held item glides to where the viewer is looking.
@@ -356,6 +386,7 @@ export class RoomEngine {
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('deviceorientation', this.onOrientation);
     this.resizeObserver.disconnect();
+    this.cameraVideo.style.visibility = '';
     if (!keepCamera) {
       stopStream(this.stream);
       this.cameraVideo.srcObject = null;
@@ -363,6 +394,7 @@ export class RoomEngine {
     }
     for (const v of this.views) v.plane.dispose();
     this.views.length = 0;
+    this.virtualRoom.dispose();
     this.highlight.geometry.dispose();
     (this.highlight.material as THREE.Material).dispose();
     for (const v of this.videos.values()) {

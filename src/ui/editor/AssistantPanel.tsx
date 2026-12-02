@@ -80,8 +80,12 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
   const [log, setLog] = useState<LogEntry[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [undo, setUndo] = useState<Poster | null>(null);
+  /** The poster before and after the last AI change. Undo is offered only while nothing else has changed since. */
+  const [undo, setUndo] = useState<{ before: Poster; after: Poster } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // The reply can take a while; apply it to the poster as it is then, so edits made meanwhile are kept.
+  const latestPoster = useRef(poster);
+  latestPoster.current = poster;
   const context = useRef<{ key: string; analysis: unknown; frames: AiImage[] } | null>(null);
   const logEnd = useRef<HTMLDivElement>(null);
 
@@ -162,10 +166,11 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
         { poster: posterForAi(poster), analysis: ctx.analysis, images: ctx.frames, history, instruction },
         controller.signal,
       );
-      const outcome = applyChanges(poster, result.changes);
+      const now = latestPoster.current;
+      const outcome = applyChanges(now, result.changes);
       const entries: LogEntry[] = [{ role: 'assistant', text: result.reply }];
       if (outcome.applied.length) {
-        setUndo(poster);
+        setUndo({ before: now, after: outcome.poster });
         onApply(outcome.poster);
         entries.push({ role: 'note', text: 'Applied: ' + outcome.applied.join(', ') });
       }
@@ -184,14 +189,13 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
   return (
     <section className="card assistant" id="ai-helper">
       <div className="row">
-        <h3 style={{ flex: 1 }}>Ask the AI helper</h3>
+        <h3 style={{ flex: 1 }}>AI helper</h3>
         <button className="ghost-text" onClick={() => setShowSettings((v) => !v)} aria-expanded={showSettings}>
           {showSettings ? 'Hide settings' : 'Settings'}
         </button>
       </div>
       <p className="muted small">
-        Describe what you want. It looks at your poster, key video frames, beats and timing, then moves layers, room items and
-        effects. Every change is checked before it is applied, and you can undo.
+        Describe a change to your layout or effects. Changes are checked and can be undone.
       </p>
 
       {showSettings && (
@@ -258,13 +262,16 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
 
       <div className="chat" aria-live="polite">
         {log.length === 0 && (
-          <div className="examples">
-            {EXAMPLES.map((ex) => (
-              <button key={ex} className="example" onClick={() => setInput(ex)}>
-                {ex}
-              </button>
-            ))}
-          </div>
+          <details className="fine">
+            <summary>Try an example</summary>
+            <div className="examples">
+              {EXAMPLES.map((ex) => (
+                <button key={ex} className="example" onClick={() => setInput(ex)}>
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </details>
         )}
         {log.map((e, i) => (
           <p key={i} className={'chat-' + e.role}>
@@ -280,10 +287,11 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
           className="chat-input"
           rows={2}
           value={input}
-          placeholder="e.g. make paint swirl through the picture on the beat drop"
+          placeholder="Describe a change…"
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Not while an input method is composing a word (Chinese, Japanese, Korean keyboards).
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void send(input);
             }
@@ -298,10 +306,10 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
           </button>
         )}
       </div>
-      {undo && (
+      {undo && undo.after === poster && (
         <button
           onClick={() => {
-            onApply(undo);
+            onApply(undo.before);
             setUndo(null);
             setLog((l) => [...l, { role: 'note', text: 'Undone.' }]);
           }}

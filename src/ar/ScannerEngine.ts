@@ -13,7 +13,7 @@ import { PosterContent } from '../scene/PosterContent';
 import { ImageTracker, type TrackerOptions } from './ImageTracker';
 
 export interface ScannerEvents {
-  /** A poster was recognised; the reveal is playing and the video starts shortly. */
+  /** A poster image was verified; the reveal is playing and the video starts shortly. */
   onDetected?(poster: Poster): void;
   /** A poster came into view. `soundBlocked` = playing muted, offer a tap for sound. */
   onFound(poster: Poster, soundBlocked: boolean): void;
@@ -21,8 +21,9 @@ export interface ScannerEvents {
 }
 
 /**
- * The scanner: camera feed, poster tracking and the poster content drawn on
- * top. One shared main-video element plays whichever poster is in view.
+ * The scanner: camera feed, verified poster-image tracking and the poster
+ * content drawn on top. One shared main-video element plays whichever poster
+ * is in view. ImageTracker only calls this after its multi-frame match gate.
  */
 export class ScannerEngine {
   private readonly renderer: THREE.WebGLRenderer;

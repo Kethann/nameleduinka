@@ -153,6 +153,45 @@ try {
     await shot('3-room');
   });
 
+  await step('room: Camera and Hand modes share playback and placements without reopening the camera', async () => {
+    await page.evaluate(() => { window.__roomVideos = [...document.querySelectorAll('#media-park video')]; });
+    const before = await mainVideoState();
+    await (await page.$('[data-testid="room-hand"]')).click();
+    await page.waitForSelector('.room-canvas[data-view-mode="hand"]');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.room-feed')).visibility === 'hidden');
+    if (await page.$eval('[data-testid="room-hand"]', (el) => el.getAttribute('aria-pressed')) !== 'true') throw new Error('Hand mode not selected');
+    await new Promise((r) => setTimeout(r, 500));
+    await shot('3b-hand-room');
+    await (await page.$('[data-testid="room-camera"]')).click();
+    await page.waitForSelector('.room-canvas[data-view-mode="camera"]');
+    const preserved = await page.evaluate(() => document.querySelector('.camera-feed') === window.__feed
+      && window.__feed.srcObject?.id === window.__stream && window.__feed.srcObject.active
+      && getComputedStyle(window.__feed).visibility === 'visible'
+      && window.__roomVideos.every((v) => [...document.querySelectorAll('#media-park video')].includes(v)));
+    if (!preserved) throw new Error('Mode switching replaced media or camera');
+    const after = await mainVideoState();
+    if (!after || after.paused || after.src !== before.src || (after.t + 0.05 < before.t && !(before.t > 6 && after.t < 2))) {
+      throw new Error('Mode switching interrupted playback');
+    }
+    // Exercise the existing drag and placement steps inside Hand mode, then exit directly from it.
+    await (await page.$('[data-testid="room-hand"]')).click();
+    const originalViewport = page.viewport();
+    for (const [width, height, name] of [[320, 640, 'phone'], [860, 420, 'landscape']]) {
+      await page.setViewport({ width, height });
+      await new Promise((r) => setTimeout(r, 150));
+      const fits = await page.evaluate(() => {
+        const top = document.querySelector('.room-top').getBoundingClientRect();
+        const bottom = document.querySelector('.hud-bottom').getBoundingClientRect();
+        const hint = document.querySelector('.room-hint').getBoundingClientRect();
+        return document.documentElement.scrollWidth <= innerWidth + 1 && top.bottom <= hint.top
+          && hint.bottom <= bottom.top && bottom.bottom <= innerHeight;
+      });
+      if (!fits) throw new Error(`Room mode controls overlap at ${width}x${height}`);
+      await shot(`3c-hand-${name}`);
+    }
+    await page.setViewport(originalViewport);
+  });
+
   await step('drag to look around, then Recentre', async () => {
     await page.waitForSelector('::-p-text(Drag to look around)');
     const canvas = await page.$('.room-canvas');
@@ -189,7 +228,8 @@ try {
   await step('Exit returns to scanning on the same camera; room released', async () => {
     await (await page.$('[data-testid="exit-room"]')).click();
     const sameCamera = await page.evaluate(
-      () => document.querySelector('.camera-feed') === window.__feed && window.__feed.srcObject?.active,
+      () => document.querySelector('.camera-feed') === window.__feed && window.__feed.srcObject?.active
+        && getComputedStyle(window.__feed).visibility === 'visible',
     );
     if (!sameCamera) throw new Error('camera was reopened on exit');
     await page.waitForSelector('[data-testid="scan-hint"], .chip', { timeout: 60000 });
@@ -399,7 +439,7 @@ try {
     await openStep('Room around you');
     await upload('Add image', path.join(content, 'card1.png'));
     await page.waitForSelector('::-p-text(Item 1)');
-    await page.waitForSelector('::-p-text(Ready.)', { timeout: 10000 });
+    await page.waitForSelector('.status.ready', { timeout: 10000 });
   });
 
   await step('creator: room view - turn around and drag an item to a new place', async () => {
@@ -495,6 +535,69 @@ try {
     await shot('5-editor');
   });
 
+  await step('creator: ink and brush reveal replay, pause and resume', async () => {
+    await openStep('Video');
+    await clickText('Face front');
+    const hideSettings = await page.$('button::-p-text(Hide settings)');
+    if (hideSettings) await hideSettings.click();
+    for (const style of ['ink', 'brush', 'none']) {
+      await page.select('#video-entrance', style);
+      await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')].some((v) => v.src.startsWith('blob:') && v.readyState >= 2));
+      await clickText('Replay reveal');
+      await page.waitForFunction(() => document.querySelector('.preview-bar button.primary')?.textContent === 'Pause');
+      await new Promise((resolve) => setTimeout(resolve, 550));
+      await page.click('.preview-bar button.primary');
+      await page.waitForFunction(() => document.querySelector('.preview-bar button.primary')?.textContent === 'Play');
+      const frozen = await mainVideoState();
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const still = await mainVideoState();
+      if (!still.paused || Math.abs(still.t - frozen.t) > 0.05) throw new Error('preview did not stay paused');
+      await shot(`5-reveal-${style}`);
+      await page.click('.preview-bar button.primary');
+      await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')].some((v) => v.src.startsWith('blob:') && !v.paused && v.currentTime > 2.3));
+    }
+    await page.select('#video-entrance', 'ink');
+  });
+
+  await step('creator: living paint keeps the ink boundary', async () => {
+    await openStep('Effects');
+    const before = await page.$$eval('.effect-list li', (rows) => rows.length);
+    await clickText('Living paint');
+    await page.waitForSelector('::-p-text(Living paint added)');
+    await clickText('Replay reveal');
+    await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')].some((v) => v.src.startsWith('blob:') && !v.paused && v.currentTime > 2.8));
+    await shot('5-reveal-paint');
+    await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.effect-list li')].filter((el) => el.textContent.includes('Living paint')).at(-1);
+      row.querySelector('button').click();
+    });
+    await page.waitForFunction((count) => document.querySelectorAll('.effect-list li').length === count, {}, before);
+  });
+
+  await step('creator: compact layout fits phone, tablet and desktop', async () => {
+    for (const width of [360, 768, 1024, 1400]) {
+      await page.setViewport({ width, height: 900 });
+      for (const id of ['picture', 'video', 'layers', 'effects', 'room']) {
+        const head = await page.$(`#step-${id} > .step-head`);
+        if (await head.evaluate((el) => el.getAttribute('aria-expanded') !== 'true')) await head.click();
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (await head.evaluate((el) => el.getAttribute('aria-expanded') !== 'true')) {
+          throw new Error(`${width}px ${id}: section navigation did not open`);
+        }
+        const overflow = await page.evaluate(() => {
+          const selectors = ['.editor-body', '.draft', '.step.open', '.step.open .field', '.assistant', '.preview-bar'];
+          return selectors.flatMap((selector) => [...document.querySelectorAll(selector)]
+            .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
+            .map((el) => `${selector}: ${el.scrollWidth}/${el.clientWidth}`));
+        });
+        if (overflow.length) throw new Error(`${width}px ${id}: ${overflow.join(', ')}`);
+      }
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot(`5-layout-${width}`);
+    }
+    await page.setViewport({ width: 1400, height: 1000 });
+  });
+
   await step('creator: content pack downloads', async () => {
     const dl = path.join(e2eDir, 'downloads');
     fs.rmSync(dl, { recursive: true, force: true });
@@ -543,7 +646,7 @@ try {
     await page.waitForSelector('::-p-text(Recognition:)', { timeout: 120000 });
     const level = await page.$eval('.gift-actions .msg', (el) => el.textContent);
     if (!/good|fair/.test(level)) throw new Error('card is hard to recognise: ' + level);
-    await page.waitForSelector('::-p-text(Ready.)', { timeout: 10000 });
+    await page.waitForSelector('.status.ready', { timeout: 10000 });
     giftLinkValue = await page.$eval('#gift-link', (el) => el.value);
     giftIdValue = /#\/gift\/(gift-[a-z0-9]+)$/.exec(giftLinkValue)?.[1];
     if (!giftIdValue) throw new Error('no gift id in link: ' + giftLinkValue);
@@ -575,15 +678,117 @@ try {
     );
     await new Promise((r) => setTimeout(r, 500));
     await shot('9-gift-here');
+    await (await page.$('[data-testid="room-hand"]')).click();
+    await page.evaluate(() => window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 45, beta: 90, gamma: 0 })));
+    await page.waitForFunction(() => document.querySelector('.room-hint')?.textContent === 'Drag to look around');
+    await (await page.$('[data-testid="room-camera"]')).click();
+    await page.waitForFunction(() => document.querySelector('.room-hint')?.textContent === 'Turn around to look');
+    await (await page.$('[data-testid="room-hand"]')).click();
+    await page.waitForFunction(() => document.querySelector('.room-hint')?.textContent === 'Drag to look around');
     await (await page.$('[data-testid="exit-room"]')).click();
     await page.waitForSelector('[data-testid="gift-scan"]', { timeout: 10000 });
     const feeds = await page.evaluate(() => document.querySelectorAll('.camera-feed').length);
     if (feeds !== 0) throw new Error('camera still on after leaving the gift room');
   });
 
+  await step('room: camera denied falls back to the simulated Hand room', async () => {
+    await page.evaluate(() => {
+      window.__getCamera = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Test camera denial', 'NotAllowedError'); };
+    });
+    await (await page.$('[data-testid="gift-here"]')).click();
+    await page.waitForSelector('.room-canvas[data-view-mode="hand"]');
+    await page.waitForFunction(() => document.querySelector('[data-testid="room-camera"]')?.disabled);
+    await page.waitForSelector('::-p-text(No camera needed)');
+    await shot('9b-hand-no-camera');
+    await (await page.$('[data-testid="exit-room"]')).click();
+    await page.waitForSelector('[data-testid="gift-here"]');
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = window.__getCamera; });
+  });
+
   await step('gift: an unknown gift link explains itself', async () => {
     await page.goto(base + '#/gift/gift-doesnotexist', { waitUntil: 'networkidle0' });
     await page.waitForSelector('::-p-text(This gift link does not work)', { timeout: 20000 });
+  });
+
+  await step('photo demo: imports, reopens without duplication, and plays the ink reveal', async () => {
+    await page.setViewport({ width: 1400, height: 1000 });
+    await page.goto(base + '#/editor', { waitUntil: 'networkidle0' });
+    await (await page.waitForSelector('[data-testid="photo-demo"]:not(:disabled)')).click();
+    await page.waitForSelector('.photo-demo-guide', { timeout: 20000 });
+    await page.waitForSelector('.status.ready');
+    const count = await page.$$eval('.draft-tab', (els) => els.length);
+    await page.reload({ waitUntil: 'networkidle0' });
+    await (await page.waitForSelector('[data-testid="photo-demo"]:not(:disabled)')).click();
+    await page.waitForSelector('.photo-demo-guide');
+    if (await page.$$eval('.draft-tab', (els) => els.length) !== count) throw new Error('Photo demo duplicated on reopen');
+    await clickText('Face front');
+    await (await page.waitForSelector('.preview-actions button::-p-text(Replay reveal)')).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')].some((v) => !v.muted && !v.paused && v.currentTime > 0.5));
+    await shot('11-photo-ink');
+    await new Promise((r) => setTimeout(r, 2500));
+    await shot('11-photo-desktop');
+    await page.setViewport({ width: 360, height: 800 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('Photo demo overflows on mobile');
+    await shot('11-photo-mobile');
+  });
+
+  await step('photo demo: picture palette, variable 3D flow presets and replay work', async () => {
+    await page.setViewport({ width: 1400, height: 1000 });
+    await page.waitForSelector('#ink-flow');
+    await page.waitForFunction(() => document.querySelectorAll('.ink-swatch').length >= 2);
+    for (const mode of ['pour', 'ribbon', 'splash', 'mixed']) {
+      await page.select('#ink-flow', mode);
+      await new Promise((r) => setTimeout(r, 350));
+      await (await page.waitForSelector('.preview-actions button::-p-text(Replay reveal)')).click();
+      await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')]
+        .some((v) => !v.muted && !v.paused && v.currentTime > 1.4), { timeout: 15000 });
+      await (await page.waitForSelector('.preview-actions button::-p-text(Pause)')).click();
+      await shot(`13-photo-flow-${mode}`);
+    }
+    // Controls remain accessible on a narrow phone, even with the palette and extra flow settings.
+    await page.setViewport({ width: 360, height: 800 });
+    await page.$eval('#ink-flow', (el) => el.scrollIntoView({ block: 'center' }));
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('Ink controls overflow');
+    await shot('13-photo-flow-mobile');
+    await new Promise((r) => setTimeout(r, 600));
+  });
+
+  await step('photo paint: finishes persist, replay settles, and controls preserve one another', async () => {
+    await page.setViewport({ width: 1400, height: 1000 });
+    for (const finish of ['matte', 'satin', 'wet']) {
+      await page.select('#ink-finish', finish);
+      await new Promise((r) => setTimeout(r, 350));
+      await (await page.waitForSelector('.preview-actions button::-p-text(Replay reveal)')).click();
+      await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')]
+        .some((v) => !v.muted && !v.paused && v.currentTime > 1.4));
+      await (await page.waitForSelector('.preview-actions button::-p-text(Pause)')).click();
+      await shot(`14-photo-finish-${finish}`);
+    }
+    await page.select('#ink-finish', 'satin');
+    await page.select('#ink-flow', 'ribbon');
+    await page.$eval('input[aria-label="Flow size value"]', (el) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, '1.2');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    await page.reload({ waitUntil: 'networkidle0' });
+    await (await page.waitForSelector('[data-testid="photo-demo"]:not(:disabled)')).click();
+    await page.waitForSelector('#ink-finish');
+    const values = await page.evaluate(() => [document.querySelector('#ink-finish').value,
+      document.querySelector('#ink-flow').value, document.querySelector('input[aria-label="Flow size value"]').value]);
+    if (values.join(',') !== 'satin,ribbon,1.2') throw new Error(`Paint controls lost settings: ${values}`);
+    await (await page.waitForSelector('.preview-actions button::-p-text(Replay reveal)')).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('#media-park video')]
+      .some((v) => !v.muted && !v.paused && v.currentTime > 4.2), { timeout: 20000 });
+    await (await page.waitForSelector('.preview-actions button::-p-text(Pause)')).click();
+    await shot('14-photo-settled');
+    await page.setViewport({ width: 360, height: 800 });
+    await page.$eval('#ink-finish', (el) => el.scrollIntoView({ block: 'center' }));
+    if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)) throw new Error('Paint finish overflows');
+    await shot('14-photo-finish-mobile');
   });
 } catch {
   failed = true;
@@ -636,6 +841,41 @@ if (!failed) {
     await page2.screenshot({ path: path.join(e2eDir, 'failure-gift.png') }).catch(() => undefined);
   } finally {
     await browser2.close();
+  }
+}
+// A real photograph, not the graphic sample or gift card, must also trigger playback.
+if (!failed) {
+  const photoCam = path.join(e2eDir, 'photo-camera.y4m');
+  const ffmpeg = (await import('ffmpeg-static')).default;
+  const { execFileSync } = await import('node:child_process');
+  execFileSync(ffmpeg, [
+    '-y', '-loglevel', 'error', '-loop', '1', '-i', path.join(e2eDir, 'empty.png'),
+    '-i', path.join(root, 'public/demo/photo/picture.jpg'),
+    '-filter_complex', '[1]scale=-2:440[p];[0][p]overlay=(W-w)/2:20,fps=10,format=yuv420p', '-t', '4', photoCam,
+  ]);
+  const photoBrowser = await puppeteer.launch({
+    executablePath: findChrome(), headless: true, userDataDir: profileDir,
+    args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+      `--use-file-for-fake-video-capture=${photoCam}`, '--enable-unsafe-swiftshader', '--no-first-run'],
+  });
+  const photoPage = await photoBrowser.newPage();
+  await photoPage.setViewport({ width: 420, height: 860 });
+  photoPage.on('pageerror', (e) => problems.push('photo scan: ' + e.message));
+  photoPage.on('console', (m) => { if (m.type() === 'error') problems.push('photo scan: ' + m.text()); });
+  try {
+    await step('photo demo: camera recognises the photograph and plays its animation', async () => {
+      await photoPage.goto(base + '?source=drafts#/', { waitUntil: 'networkidle0' });
+      await (await photoPage.waitForSelector('::-p-text(Start)', { timeout: 20000 })).click();
+      await photoPage.waitForSelector('.chip::-p-text(Mountain lake)', { timeout: 90000 });
+      await photoPage.waitForFunction(() => [...document.querySelectorAll('#media-park video')]
+        .some((v) => v.src.startsWith('blob:') && !v.paused && v.currentTime > 1), { timeout: 20000 });
+      await photoPage.screenshot({ path: path.join(e2eDir, '12-photo-scanned.png') });
+    });
+  } catch {
+    failed = true;
+    await photoPage.screenshot({ path: path.join(e2eDir, 'failure-photo.png') }).catch(() => undefined);
+  } finally {
+    await photoBrowser.close();
   }
 }
 await new Promise((r) => server.httpServer.close(r));

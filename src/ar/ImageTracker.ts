@@ -14,9 +14,9 @@ export interface TrackerOptions {
   filterMinCF?: number;
   /** Higher = less lag on fast moves. MindAR default 1000. */
   filterBeta?: number;
-  /** Frames a target must be seen before it counts as found. */
+  /** Frames a target must be seen before it counts as a verified match. */
   warmupTolerance?: number;
-  /** Frames a target may be missed before it counts as lost. */
+  /** Frames a verified target may be missed before it counts as lost. */
   missTolerance?: number;
 }
 
@@ -59,8 +59,11 @@ export class ImageTracker {
       maxTrack: 1,
       filterMinCF: this.options.filterMinCF ?? null,
       filterBeta: this.options.filterBeta ?? null,
-      warmupTolerance: this.options.warmupTolerance ?? null,
-      missTolerance: this.options.missTolerance ?? null,
+      // Do not react to one accidental look-alike frame. A poster must match
+      // across several camera frames before the experience is allowed to run.
+      // These may still be overridden by the debug URL options.
+      warmupTolerance: this.options.warmupTolerance ?? 8,
+      missTolerance: this.options.missTolerance ?? 4,
       onUpdate: (data) => {
         if (this.stopped || data.type !== 'updateMatrix' || data.targetIndex === undefined) return;
         const m = data.worldMatrix ?? null;

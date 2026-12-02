@@ -45,8 +45,11 @@ export interface DetailReport {
   matchPoints: number;
   /** Feature points used for frame-to-frame tracking (all scales). */
   trackPoints: number;
+  /** A target-quality guide, based on features—not camera confidence. */
+  score: number;
   level: 'good' | 'fair' | 'poor';
   message: string;
+  advice: string;
 }
 
 /**
@@ -61,24 +64,38 @@ export function detailReport(data: Uint8Array): DetailReport {
   const first = entry.matchingData[0];
   const matchPoints = (first?.maximaPoints?.length ?? 0) + (first?.minimaPoints?.length ?? 0);
   const trackPoints = entry.trackingData.reduce((n, s) => n + (s.points?.length ?? 0), 0);
+  // This guides image choice. MindAR makes its real match decision
+  // geometrically, so this is intentionally not shown as match confidence.
+  const score = Math.round(100 * (0.7 * Math.min(1, matchPoints / 400) + 0.3 * Math.min(1, trackPoints / 100)));
   if (matchPoints < 60 || trackPoints < 25) {
     return {
       matchPoints,
       trackPoints,
+      score,
       level: 'poor',
       message:
         'This image has too little detail to be recognised reliably. Add texture, text or contrast, and avoid large plain areas.',
+      advice: 'Replace it before printing. Fine detail, edges and varied tones scan much better.',
     };
   }
   if (matchPoints < 200 || trackPoints < 60) {
     return {
       matchPoints,
       trackPoints,
+      score,
       level: 'fair',
       message: 'This image should work, but may be slow to recognise in low light or at an angle. Test it on a real print.',
+      advice: 'Print at the final size, then test it in normal room light before sharing it.',
     };
   }
-  return { matchPoints, trackPoints, level: 'good', message: 'Plenty of detail for tracking.' };
+  return {
+    matchPoints,
+    trackPoints,
+    score,
+    level: 'good',
+    message: 'Plenty of detail for tracking.',
+    advice: 'Ready to print and scan. Keep the printed picture sharp and free of glare.',
+  };
 }
 
 /** Longest side used for compiling. Larger images compile slowly and track no better. */

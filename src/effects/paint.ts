@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { inkField } from '../scene/ink';
 import type { Effect } from './recipe';
 import { hexToLinear, makeRng, type Rng } from './simulation';
 
@@ -217,10 +218,14 @@ const surfaceFragment = /* glsl */ `
 uniform sampler2D uField;
 uniform sampler2D uPaint;
 uniform sampler2D uVideo;
+uniform float uInkStyle;
+uniform float uInkTime;
 uniform vec2 uTexel;
 uniform float uAspect;
 uniform float uRelief;
 varying vec2 vUv;
+
+${inkField}
 
 // Video textures reach custom shaders still sRGB-encoded (three.js decodes them
 // only inside its built-in materials), so convert to linear before lighting.
@@ -234,6 +239,8 @@ float heightAt(vec2 p) {
 
 void main() {
   vec4 f = texture2D(uField, vUv);
+  float coverage = uInkStyle > 0.5 ? inkCoverage(vUv, uInkStyle, 1.0, uInkTime) : 1.0;
+  if (coverage < 0.01) discard;
   vec3 base = videoToLinear(texture2D(uVideo, clamp(f.rg, 0.0, 1.0)).rgb);
   vec4 paint = texture2D(uPaint, vUv);
   base = mix(base, paint.rgb / max(paint.a, 0.001), clamp(paint.a, 0.0, 1.0));
@@ -255,7 +262,7 @@ void main() {
   // Soft shading in the creases between ridges of paint.
   float hC = heightAt(vUv);
   float ao = 1.0 - clamp(-(hL + hR + hB + hT - 4.0 * hC) * 2.0, 0.0, 0.25);
-  gl_FragColor = vec4(base * diffuse * ao + vec3(spec), 1.0);
+  gl_FragColor = vec4(base * diffuse * ao + vec3(spec), coverage);
   #include <colorspace_fragment>
 }`;
 
@@ -359,10 +366,13 @@ export class PaintSurface {
       new THREE.ShaderMaterial({
         vertexShader: surfaceVertex,
         fragmentShader: surfaceFragment,
+        transparent: true,
         uniforms: {
           uField: { value: null },
           uPaint: { value: null },
           uVideo: { value: video },
+          uInkStyle: { value: 0 },
+          uInkTime: { value: 0 },
           uTexel: { value: new THREE.Vector2(1 / this.dyeW, 1 / this.dyeH) },
           uAspect: { value: aspect },
           uRelief: { value: relief },
@@ -421,6 +431,7 @@ export class PaintSurface {
    * @param dt real seconds since last frame (0 while paused)
    */
   update(renderer: THREE.WebGLRenderer, time: number, dt: number, pulse: number, beat: boolean) {
+    this.mesh.material.uniforms.uInkTime!.value = time;
     if (this.failed) return;
     if (!this.ready) {
       this.init(renderer);

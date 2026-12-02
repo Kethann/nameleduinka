@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { inkField } from './ink';
 
 /** A video element set up the way phones need it for inline, texture-backed playback. */
 export function createVideoElement(src: string | null, opts: { loop?: boolean; muted?: boolean } = {}): HTMLVideoElement {
@@ -94,6 +95,29 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+const inkFragment = /* glsl */ `
+uniform sampler2D map;
+uniform float opacity;
+uniform float uInkStyle;
+uniform float uInkProgress;
+uniform float uInkTime;
+varying vec2 vUv;
+${inkField}
+vec3 videoToLinear(vec3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+void main() {
+  float coverage = inkCoverage(vUv, uInkStyle, uInkProgress, uInkTime);
+  if (coverage < 0.01) discard;
+  vec3 colour = videoToLinear(texture2D(map, vUv).rgb);
+  float d = inkDistance(vUv, uInkStyle, uInkTime);
+  float rim = smoothstep(-0.06, -0.015, d);
+  float sheen = pow(inkNoise(vUv * vec2(36.0, 9.0)), 8.0) * rim;
+  colour = colour * (1.0 - rim * 0.32) + sheen * vec3(0.12, 0.14, 0.17);
+  gl_FragColor = vec4(colour, coverage * opacity);
+  #include <colorspace_fragment>
+}`;
+
 type PlaneMaterial = THREE.MeshBasicMaterial | THREE.ShaderMaterial;
 
 /**
@@ -112,6 +136,7 @@ export class MediaPlane {
   private baseOpacity = 1;
   private ownsVideo: boolean;
   private fixedAspect: number | null;
+  private ink = false;
   readonly ready: Promise<void>;
 
   constructor(opts: {
@@ -231,6 +256,12 @@ export class MediaPlane {
   enableRelief(depth: THREE.Texture, amount: number, segments = 96) {
     if (!this.texture) return;
     this.segments = segments;
+    if (this.ink && this.mesh.material instanceof THREE.ShaderMaterial) {
+      this.mesh.material.uniforms.uDepth!.value = depth;
+      this.mesh.material.uniforms.uAmount!.value = amount;
+      this.applyScale();
+      return;
+    }
     const old = this.mesh.material;
     this.mesh.material = new THREE.ShaderMaterial({
       uniforms: {
@@ -245,6 +276,33 @@ export class MediaPlane {
     });
     old.dispose();
     this.applyScale();
+  }
+
+  /** Irregular video boundary; depth relief can still be applied after its map loads. */
+  enableInk(style: 'ink' | 'brush') {
+    if (!this.texture || !this.video) return;
+    this.ink = true;
+    const old = this.mesh.material;
+    this.mesh.material = new THREE.ShaderMaterial({
+      uniforms: {
+        map: { value: this.texture }, opacity: { value: this.baseOpacity },
+        uDepth: { value: this.texture }, uAmount: { value: 0 },
+        uInkStyle: { value: style === 'brush' ? 2 : 1 },
+        uInkProgress: { value: 1 }, uInkTime: { value: 0 },
+      },
+      vertexShader: reliefVertex,
+      fragmentShader: inkFragment,
+      transparent: true,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+    });
+    old.dispose();
+  }
+
+  setInkState(progress: number, time: number) {
+    if (!this.ink || !(this.mesh.material instanceof THREE.ShaderMaterial)) return;
+    this.mesh.material.uniforms.uInkProgress!.value = progress;
+    this.mesh.material.uniforms.uInkTime!.value = time;
   }
 
   setOpacity(o: number) {
