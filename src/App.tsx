@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { LiquidPaintVfx } from './features/liquid-paint-vfx/LiquidPaintVfx';
 import { Viewer } from './ui/Viewer';
 
 // The creator tools are only loaded when someone opens them.
@@ -25,5 +26,5 @@ export function App() {
   }
   const gift = /^#\/gift\/([a-z0-9-]{1,64})$/.exec(hash)?.[1];
   if (gift) return <Viewer key={'gift-' + gift} giftId={gift} />;
-  return <Viewer key="viewer" />;
+  return <LiquidPaintVfx />;
 }

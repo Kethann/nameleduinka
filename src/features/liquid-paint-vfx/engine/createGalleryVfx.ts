@@ -1,0 +1,1075 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import type {
+  CameraPreset,
+  PaintFinish,
+  PhotoFrame,
+  VideoClip,
+  VfxHudState,
+  VfxSettings,
+  WallStyle,
+} from '../types';
+import {
+  analyzeArtworkCanvas,
+  applyPaletteRichness,
+  ART_HEIGHT,
+  ART_WIDTH,
+  drawImageCoverFit,
+  drawProceduralArtwork,
+  type AnalyzedArtwork,
+} from './artworkAnalyzer';
+import { MediaDepthQueue } from './mediaQueue';
+import { WallMessage } from './wallMessage';
+import {
+  createCanvasShaderMaterial,
+  createSmokeShaderMaterial,
+  createSplashShaderMaterial,
+  createSplatterPointsMaterial,
+} from './shaders';
+
+const ROOM = {
+  width: 9.2,
+  height: 5.4,
+  depth: 8.6,
+  floorY: -2.15,
+  backZ: -0.14,
+  ceilingY: -2.15 + 5.4,
+};
+
+const CANVAS_W = 2.6;
+const CANVAS_H = 3.25;
+const CANVAS_CENTER_Y = 0.25;
+const CYCLE_DURATION = 24;
+
+const SMOKE_COUNT = 320;
+const WALL_SPLASH_COUNT = 24;
+const FLOOR_SPLASH_COUNT = 18;
+const SPLASH_COUNT = WALL_SPLASH_COUNT + FLOOR_SPLASH_COUNT; // 42
+const SPLATTER_COUNT = 6000;
+
+const WALL_PRESETS: Record<WallStyle, { color: number; roughness: number; ambient: number; bg: number }> = {
+  plaster: { color: 0xe6e1d8, roughness: 0.88, ambient: 0.72, bg: 0xded9d0 },
+  concrete: { color: 0x8d9196, roughness: 0.92, ambient: 0.64, bg: 0x7b8086 },
+  'dark-museum': { color: 0x22262e, roughness: 0.86, ambient: 0.52, bg: 0x161920 },
+};
+
+const FINISH_GLOSS: Record<PaintFinish, number> = {
+  'wet-acrylic': 1.0,
+  'oil-impasto': 0.65,
+  gouache: 0.14,
+};
+
+const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
+  hero: { pos: [1.55, 0.45, 5.15], target: [0, 0.25, 0.35] },
+  'side-depth': { pos: [3.45, 0.35, 2.85], target: [0, 0.25, 1.35] },
+  'wall-splashes': { pos: [-2.65, 0.55, 4.15], target: [-0.8, 0.1, 0.1] },
+  'front-canvas': { pos: [0, 0.25, 4.65], target: [0, 0.25, 0] },
+};
+
+function createStudioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x1e1a18);
+
+  const makePanel = (color: number, intensity: number, pos: [number, number, number], size: [number, number]) => {
+    const geo = new THREE.PlaneGeometry(size[0], size[1]);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color).multiplyScalar(intensity),
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.lookAt(0, 0, 0);
+    envScene.add(mesh);
+    return { geo, mat };
+  };
+
+  const p1 = makePanel(0xfff1dc, 2.2, [0, 5.5, 1.5], [7, 4]); // warm overhead softbox
+  const p2 = makePanel(0xffe6c2, 1.8, [4.5, 2.5, 4], [4, 5]); // warm key panel
+  const p3 = makePanel(0xd2e4ff, 1.1, [-5, 2.0, 3], [5, 4]); // cool fill panel
+
+  const rt = pmrem.fromScene(envScene, 0.04);
+  p1.geo.dispose();
+  p1.mat.dispose();
+  p2.geo.dispose();
+  p2.mat.dispose();
+  p3.geo.dispose();
+  p3.mat.dispose();
+  pmrem.dispose();
+  return rt.texture;
+}
+
+function createPlasterTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#f4f2ee';
+  ctx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 4200; i++) {
+    const x = (i * 73) % 512;
+    const y = (i * 137) % 512;
+    const a = 0.03 + (i % 5) * 0.012;
+    ctx.fillStyle = i % 2 === 0 ? `rgba(0,0,0,${a})` : `rgba(255,255,255,${a})`;
+    ctx.fillRect(x, y, 2 + (i % 4), 2 + (i % 3));
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createOakFloorTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#755338';
+  ctx.fillRect(0, 0, 512, 512);
+
+  const plankH = 64;
+  for (let row = 0; row < 8; row++) {
+    const y = row * plankH;
+    const shade = ((row * 19) % 24) - 12;
+    ctx.fillStyle = `rgb(${118 + shade}, ${82 + Math.round(shade * 0.7)}, ${54 + Math.round(shade * 0.5)})`;
+    ctx.fillRect(0, y, 512, plankH - 2);
+
+    // Wood grain lines
+    ctx.strokeStyle = 'rgba(42, 24, 12, 0.14)';
+    ctx.lineWidth = 1;
+    for (let g = 0; g < 10; g++) {
+      const gy = y + 5 + g * 5.5;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.bezierCurveTo(170, gy + ((g % 3) - 1) * 3, 340, gy - ((g % 3) - 1) * 3, 512, gy);
+      ctx.stroke();
+    }
+
+    // Plank seam
+    ctx.fillStyle = '#3b2616';
+    ctx.fillRect(0, y + plankH - 2, 512, 2);
+    const jointX = ((row * 173 + 80) % 440) + 32;
+    ctx.fillRect(jointX, y, 2, plankH);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createLinenTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#e7dfd0';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = 'rgba(120, 102, 82, 0.14)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 256; i += 4) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 256);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(256, i);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export interface GalleryVfxController {
+  focusWallMessage: () => void;
+  updateSettings: (next: Partial<VfxSettings>) => void;
+  loadArtworkImage: (file: File) => Promise<void>;
+  loadArtworkFromUrl: (url: string) => Promise<void>;
+  loadVideoFile: (file: File) => Promise<void>;
+  setVideoClips: (clips: VideoClip[]) => Promise<void>;
+  setPhotoFrames: (frames: PhotoFrame[]) => void;
+  useDemoReel: () => void;
+  setPlaying: (playing: boolean) => void;
+  seek: (progress: number) => void;
+  triggerReturnPaint: () => void;
+  triggerExtractPaint: () => void;
+  setCameraPreset: (preset: CameraPreset) => void;
+  dispose: () => void;
+}
+
+export function createGalleryVfx(
+  container: HTMLElement,
+  initialSettings: VfxSettings,
+  onHudUpdate: (hud: VfxHudState) => void,
+): GalleryVfxController {
+  const settings: VfxSettings = { ...initialSettings };
+
+  // 1. Renderer
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping =
+    (THREE as unknown as { NeutralToneMapping?: THREE.ToneMapping }).NeutralToneMapping ??
+    THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.04;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const envTex = createStudioEnvironment(renderer);
+  scene.environment = envTex;
+
+  const wallPreset = WALL_PRESETS[settings.wallStyle];
+  scene.background = new THREE.Color(wallPreset.bg);
+  scene.fog = new THREE.Fog(wallPreset.bg, 7.0, 16.5);
+
+  const camera = new THREE.PerspectiveCamera(
+    44,
+    (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight),
+    0.1,
+    35,
+  );
+  const initCam = CAMERA_PRESETS[settings.cameraPreset];
+  camera.position.set(...initCam.pos);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.target.set(...initCam.target);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.minDistance = 1.6;
+  controls.maxDistance = 7.4;
+  controls.maxPolarAngle = Math.PI * 0.56;
+  controls.minPolarAngle = Math.PI * 0.22;
+
+  let userDragging = false;
+  let messageFocused = false;
+  const onControlsStart = () => {
+    userDragging = true;
+    messageFocused = false;
+  };
+  controls.addEventListener('start', onControlsStart);
+
+  // Lights
+  const hemiLight = new THREE.HemisphereLight(0xfff6ea, 0x5c4b3c, 0.72);
+  scene.add(hemiLight);
+
+  const keyLight = new THREE.DirectionalLight(0xfff4e2, 2.05);
+  keyLight.position.set(2.35, 3.35, 3.85);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.camera.near = 0.5;
+  keyLight.shadow.camera.far = 14;
+  keyLight.shadow.camera.left = -4.5;
+  keyLight.shadow.camera.right = 4.5;
+  keyLight.shadow.camera.top = 3.5;
+  keyLight.shadow.camera.bottom = -3.5;
+  keyLight.shadow.bias = -0.0005;
+  scene.add(keyLight);
+
+  const fillLight = new THREE.DirectionalLight(0xd9e8ff, 0.72);
+  fillLight.position.set(-3.4, 1.8, 2.9);
+  scene.add(fillLight);
+
+  const spotLight = new THREE.SpotLight(0xffe9cc, 2.4, 12, Math.PI * 0.24, 0.45, 1.2);
+  spotLight.position.set(0, ROOM.ceilingY - 0.35, 1.85);
+  spotLight.target.position.set(0, CANVAS_CENTER_Y, 0);
+  scene.add(spotLight);
+  scene.add(spotLight.target);
+
+  // 2. Architectural Gallery Room
+  const roomGroup = new THREE.Group();
+  scene.add(roomGroup);
+
+  const plasterTex = createPlasterTexture();
+  const oakTex = createOakFloorTexture();
+  const linenTex = createLinenTexture();
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: wallPreset.color,
+    map: plasterTex,
+    roughness: wallPreset.roughness,
+    metalness: 0.02,
+  });
+
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.width, ROOM.height), wallMat);
+  backWall.position.set(0, ROOM.floorY + ROOM.height * 0.5, ROOM.backZ);
+  backWall.receiveShadow = true;
+  roomGroup.add(backWall);
+  const wallMessage = new WallMessage(settings);
+  roomGroup.add(wallMessage.mesh);
+
+  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.depth, ROOM.height), wallMat);
+  leftWall.position.set(-ROOM.width * 0.5, ROOM.floorY + ROOM.height * 0.5, ROOM.backZ + ROOM.depth * 0.5);
+  leftWall.rotation.y = Math.PI * 0.5;
+  leftWall.receiveShadow = true;
+  roomGroup.add(leftWall);
+
+  const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.depth, ROOM.height), wallMat);
+  rightWall.position.set(ROOM.width * 0.5, ROOM.floorY + ROOM.height * 0.5, ROOM.backZ + ROOM.depth * 0.5);
+  rightWall.rotation.y = -Math.PI * 0.5;
+  rightWall.receiveShadow = true;
+  roomGroup.add(rightWall);
+
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: oakTex,
+    roughness: 0.58,
+    metalness: 0.05,
+  });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.width, ROOM.depth), floorMat);
+  floor.rotation.x = -Math.PI * 0.5;
+  floor.position.set(0, ROOM.floorY, ROOM.backZ + ROOM.depth * 0.5);
+  floor.receiveShadow = true;
+  roomGroup.add(floor);
+
+  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xd9d4cb, roughness: 0.92 });
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.width, ROOM.depth), ceilingMat);
+  ceiling.rotation.x = Math.PI * 0.5;
+  ceiling.position.set(0, ROOM.ceilingY, ROOM.backZ + ROOM.depth * 0.5);
+  roomGroup.add(ceiling);
+
+  // Skirting baseboards
+  const baseboardMat = new THREE.MeshStandardMaterial({ color: 0x2a2421, roughness: 0.65 });
+  const backBase = new THREE.Mesh(new THREE.BoxGeometry(ROOM.width, 0.16, 0.04), baseboardMat);
+  backBase.position.set(0, ROOM.floorY + 0.08, ROOM.backZ + 0.02);
+  roomGroup.add(backBase);
+
+  const leftBase = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, ROOM.depth), baseboardMat);
+  leftBase.position.set(-ROOM.width * 0.5 + 0.02, ROOM.floorY + 0.08, ROOM.backZ + ROOM.depth * 0.5);
+  roomGroup.add(leftBase);
+
+  const rightBase = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.16, ROOM.depth), baseboardMat);
+  rightBase.position.set(ROOM.width * 0.5 - 0.02, ROOM.floorY + 0.08, ROOM.backZ + ROOM.depth * 0.5);
+  roomGroup.add(rightBase);
+
+  // Ceiling track-lighting rail (z = 1.85) with 3 dark metallic spotlight fixtures + warm bulbs
+  const railMat = new THREE.MeshStandardMaterial({ color: 0x1c1d22, roughness: 0.35, metalness: 0.8 });
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.05, 0.07), railMat);
+  rail.position.set(0, ROOM.ceilingY - 0.06, 1.85);
+  roomGroup.add(rail);
+
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe6ba });
+  const spotCanGeo = new THREE.CylinderGeometry(0.065, 0.08, 0.22, 16);
+  const bulbGeo = new THREE.SphereGeometry(0.045, 12, 12);
+  for (const sx of [-1.45, 0, 1.45]) {
+    const can = new THREE.Mesh(spotCanGeo, railMat);
+    can.position.set(sx, ROOM.ceilingY - 0.18, 1.85);
+    can.rotation.x = 0.52;
+    roomGroup.add(can);
+
+    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+    bulb.position.set(sx, ROOM.ceilingY - 0.25, 1.79);
+    roomGroup.add(bulb);
+  }
+
+  // Museum Shadow-Box Frame mounted flush on back wall
+  const frameGroup = new THREE.Group();
+  frameGroup.position.set(0, CANVAS_CENTER_Y, ROOM.backZ + 0.06);
+  scene.add(frameGroup);
+
+  const outerWoodMat = new THREE.MeshStandardMaterial({ color: 0x231914, roughness: 0.45, metalness: 0.1 });
+  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xc59a4b, roughness: 0.32, metalness: 0.72 });
+
+  const borderT = 0.14;
+  const frameDepth = 0.14;
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(CANVAS_W + borderT * 2, borderT, frameDepth), outerWoodMat);
+  topBar.position.set(0, CANVAS_H * 0.5 + borderT * 0.5, 0);
+  topBar.castShadow = true;
+  frameGroup.add(topBar);
+
+  const botBar = new THREE.Mesh(new THREE.BoxGeometry(CANVAS_W + borderT * 2, borderT, frameDepth), outerWoodMat);
+  botBar.position.set(0, -CANVAS_H * 0.5 - borderT * 0.5, 0);
+  botBar.castShadow = true;
+  frameGroup.add(botBar);
+
+  const leftBar = new THREE.Mesh(new THREE.BoxGeometry(borderT, CANVAS_H, frameDepth), outerWoodMat);
+  leftBar.position.set(-CANVAS_W * 0.5 - borderT * 0.5, 0, 0);
+  leftBar.castShadow = true;
+  frameGroup.add(leftBar);
+
+  const rightBar = new THREE.Mesh(new THREE.BoxGeometry(borderT, CANVAS_H, frameDepth), outerWoodMat);
+  rightBar.position.set(CANVAS_W * 0.5 + borderT * 0.5, 0, 0);
+  rightBar.castShadow = true;
+  frameGroup.add(rightBar);
+
+  // Warm gold inner lip trim
+  const lipT = 0.028;
+  const lipTop = new THREE.Mesh(new THREE.BoxGeometry(CANVAS_W + lipT * 2, lipT, frameDepth * 0.75), goldTrimMat);
+  lipTop.position.set(0, CANVAS_H * 0.5 + lipT * 0.5, 0.015);
+  frameGroup.add(lipTop);
+  const lipBot = new THREE.Mesh(new THREE.BoxGeometry(CANVAS_W + lipT * 2, lipT, frameDepth * 0.75), goldTrimMat);
+  lipBot.position.set(0, -CANVAS_H * 0.5 - lipT * 0.5, 0.015);
+  frameGroup.add(lipBot);
+  const lipL = new THREE.Mesh(new THREE.BoxGeometry(lipT, CANVAS_H, frameDepth * 0.75), goldTrimMat);
+  lipL.position.set(-CANVAS_W * 0.5 - lipT * 0.5, 0, 0.015);
+  frameGroup.add(lipL);
+  const lipR = new THREE.Mesh(new THREE.BoxGeometry(lipT, CANVAS_H, frameDepth * 0.75), goldTrimMat);
+  lipR.position.set(CANVAS_W * 0.5 + lipT * 0.5, 0, 0.015);
+  frameGroup.add(lipR);
+
+  // Small gallery wall placard to the right of the frame
+  const placardMat = new THREE.MeshStandardMaterial({ color: 0xf4f0e8, roughness: 0.7 });
+  const placard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.20, 0.015), placardMat);
+  placard.position.set(CANVAS_W * 0.5 + 0.42, -0.55, ROOM.backZ + 0.01);
+  scene.add(placard);
+
+  // 3. Artwork Canvas + 4-Layer Segmentation
+  const artCanvas = document.createElement('canvas');
+  artCanvas.width = ART_WIDTH;
+  artCanvas.height = ART_HEIGHT;
+  drawProceduralArtwork(artCanvas, settings.artworkPreset);
+  let analyzed: AnalyzedArtwork = analyzeArtworkCanvas(artCanvas);
+
+  const canvasShaderMat = createCanvasShaderMaterial(linenTex, analyzed.artTexture, analyzed.layerTexture);
+  const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(CANVAS_W, CANVAS_H), canvasShaderMat);
+  canvasMesh.position.set(0, CANVAS_CENTER_Y, 0.002);
+  scene.add(canvasMesh);
+
+  // 4. Three Continuous 3D Paint Layers
+  // Layer 1: 320 Volumetric Billowing Smoke Plumes (InstancedMesh)
+  const smokeGeo = new THREE.PlaneGeometry(1, 1);
+  const smokeColorA = new Float32Array(SMOKE_COUNT * 3);
+  const smokeColorB = new Float32Array(SMOKE_COUNT * 3);
+  const smokeLayerIdx = new Float32Array(SMOKE_COUNT);
+  const smokeSeed = new Float32Array(SMOKE_COUNT);
+  const smokeScale = new Float32Array(SMOKE_COUNT);
+  const smokeOffset = new Float32Array(SMOKE_COUNT * 3);
+
+  const smokeMat = createSmokeShaderMaterial();
+  const smokeInst = new THREE.InstancedMesh(smokeGeo, smokeMat, SMOKE_COUNT);
+  smokeInst.frustumCulled = false;
+  smokeInst.renderOrder = 4;
+
+  const dummy = new THREE.Object3D();
+  const seeded = (i: number, salt: number) => {
+    const x = Math.sin(i * 12.9898 + salt * 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+
+  for (let i = 0; i < SMOKE_COUNT; i++) {
+    const layer = (i % 4) as 0 | 1 | 2 | 3;
+    smokeLayerIdx[i] = layer;
+    smokeSeed[i] = seeded(i, 1.1);
+    smokeScale[i] = 0.65 + seeded(i, 2.2) * 1.15;
+
+    const anchors = analyzed.layerAnchors[layer];
+    const [u, v] = anchors[i % anchors.length]!;
+    const startX = (u - 0.5) * CANVAS_W;
+    const startY = CANVAS_CENTER_Y + (v - 0.5) * CANVAS_H;
+    const startZ = 0.06 + seeded(i, 3.3) * 0.14;
+
+    dummy.position.set(startX, startY, startZ);
+    dummy.updateMatrix();
+    smokeInst.setMatrixAt(i, dummy.matrix);
+
+    const ang = seeded(i, 4.4) * Math.PI * 2 + seeded(i, 4.9) * 1.3;
+    const zDepth = 0.25 + Math.pow(seeded(i, 7.7), 0.85) * 3.15;
+    const frontBias = Math.max(0, (zDepth - 0.5) / 2.9);
+    const rad = (0.45 + seeded(i, 5.5) * 2.1) * (0.75 + frontBias * 0.95);
+    smokeOffset[i * 3] = Math.cos(ang) * rad + (seeded(i, 5.9) - 0.5) * 0.8;
+    smokeOffset[i * 3 + 1] = (seeded(i, 6.6) - 0.42) * (1.75 + frontBias * 1.15);
+    smokeOffset[i * 3 + 2] = zDepth;
+  }
+  smokeInst.instanceMatrix.needsUpdate = true;
+
+  smokeGeo.setAttribute('aColorA', new THREE.InstancedBufferAttribute(smokeColorA, 3));
+  smokeGeo.setAttribute('aColorB', new THREE.InstancedBufferAttribute(smokeColorB, 3));
+  smokeGeo.setAttribute('aLayerIdx', new THREE.InstancedBufferAttribute(smokeLayerIdx, 1));
+  smokeGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(smokeSeed, 1));
+  smokeGeo.setAttribute('aScale', new THREE.InstancedBufferAttribute(smokeScale, 1));
+  smokeGeo.setAttribute('aRoomOffset', new THREE.InstancedBufferAttribute(smokeOffset, 3));
+  scene.add(smokeInst);
+
+  // Layer 2: 42 Real Wall & Oak Floor Attached Multi-Form Splashes (24 wall + 18 floor)
+  const splashGeo = new THREE.PlaneGeometry(1, 1);
+  const splashColorA = new Float32Array(SPLASH_COUNT * 3);
+  const splashColorB = new Float32Array(SPLASH_COUNT * 3);
+  const splashLayerIdx = new Float32Array(SPLASH_COUNT);
+  const splashFormId = new Float32Array(SPLASH_COUNT);
+  const splashSeed = new Float32Array(SPLASH_COUNT);
+  const splashDripCount = new Float32Array(SPLASH_COUNT);
+
+  const splashMat = createSplashShaderMaterial();
+  const splashInst = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_COUNT);
+  splashInst.frustumCulled = false;
+  splashInst.renderOrder = 2;
+
+  for (let i = 0; i < SPLASH_COUNT; i++) {
+    const layer = (i % 4) as 0 | 1 | 2 | 3;
+    splashLayerIdx[i] = layer;
+    splashFormId[i] = i % 5; // all 5 procedural GLSL splash morphologies
+    splashSeed[i] = seeded(i + 500, 1.9);
+
+    if (i < WALL_SPLASH_COUNT) {
+      // 24 splashes attached flush to Back, Left, and Right gallery walls
+      const wallChoice = i % 3;
+      const tier = i % 3; // 0: large (4 drips), 1: medium (2 drips), 2: small (1 drip)
+      const size = tier === 0 ? 1.15 : tier === 1 ? 0.78 : 0.48;
+      splashDripCount[i] = tier === 0 ? 4 : tier === 1 ? 2 : 1;
+
+      if (wallChoice === 0) {
+        // Back wall (left/right of frame)
+        const side = i % 2 === 0 ? -1 : 1;
+        const wx = side * (1.75 + seeded(i, 8.1) * 2.35);
+        const wy = ROOM.floorY + 0.8 + seeded(i, 8.2) * 3.2;
+        dummy.position.set(wx, wy, ROOM.backZ + 0.015 + (i % 5) * 0.002);
+        dummy.rotation.set(0, 0, (seeded(i, 8.3) - 0.5) * 0.4);
+      } else if (wallChoice === 1) {
+        // Left wall
+        const wz = 0.5 + seeded(i, 8.4) * 4.2;
+        const wy = ROOM.floorY + 0.9 + seeded(i, 8.5) * 2.9;
+        dummy.position.set(-ROOM.width * 0.5 + 0.015 + (i % 4) * 0.002, wy, wz);
+        dummy.rotation.set(0, Math.PI * 0.5, 0);
+      } else {
+        // Right wall
+        const wz = 0.5 + seeded(i, 8.6) * 4.2;
+        const wy = ROOM.floorY + 0.9 + seeded(i, 8.7) * 2.9;
+        dummy.position.set(ROOM.width * 0.5 - 0.015 - (i % 4) * 0.002, wy, wz);
+        dummy.rotation.set(0, -Math.PI * 0.5, 0);
+      }
+      dummy.scale.set(size, size, 1);
+    } else {
+      // 18 flat splashes attached directly to Oak Hardwood Floor (rotation.x = -PI/2, zero drips)
+      const fi = i - WALL_SPLASH_COUNT;
+      splashDripCount[i] = 0;
+      const fx = (seeded(fi, 9.1) - 0.5) * 6.8;
+      const fz = 0.45 + seeded(fi, 9.2) * 4.2;
+      const size = 0.62 + seeded(fi, 9.3) * 0.95;
+      dummy.position.set(fx, ROOM.floorY + 0.008 + fi * 0.0008, fz);
+      dummy.rotation.set(-Math.PI * 0.5, 0, seeded(fi, 9.4) * Math.PI * 2);
+      dummy.scale.set(size, size, 1);
+    }
+
+    dummy.updateMatrix();
+    splashInst.setMatrixAt(i, dummy.matrix);
+  }
+  splashInst.instanceMatrix.needsUpdate = true;
+
+  splashGeo.setAttribute('aColorA', new THREE.InstancedBufferAttribute(splashColorA, 3));
+  splashGeo.setAttribute('aColorB', new THREE.InstancedBufferAttribute(splashColorB, 3));
+  splashGeo.setAttribute('aLayerIdx', new THREE.InstancedBufferAttribute(splashLayerIdx, 1));
+  splashGeo.setAttribute('aFormId', new THREE.InstancedBufferAttribute(splashFormId, 1));
+  splashGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(splashSeed, 1));
+  splashGeo.setAttribute('aDripCount', new THREE.InstancedBufferAttribute(splashDripCount, 1));
+  scene.add(splashInst);
+
+  // Layer 3: 6,000 Ultra-Fine GPU Surface Splatter Marks (40% floor, 60% walls)
+  const splatterPositions = new Float32Array(SPLATTER_COUNT * 3);
+  const splatterColors = new Float32Array(SPLATTER_COUNT * 3);
+  const splatterLayers = new Float32Array(SPLATTER_COUNT);
+  const splatterSizes = new Float32Array(SPLATTER_COUNT);
+
+  const floorSplatterEnd = Math.floor(SPLATTER_COUNT * 0.4);
+  for (let i = 0; i < SPLATTER_COUNT; i++) {
+    splatterLayers[i] = i % 4;
+    splatterSizes[i] = 1.3 + seeded(i, 11.1) * 2.5;
+    if (i < floorSplatterEnd) {
+      splatterPositions[i * 3] = (seeded(i, 12.1) - 0.5) * 8.2;
+      splatterPositions[i * 3 + 1] = ROOM.floorY + 0.005;
+      splatterPositions[i * 3 + 2] = 0.2 + seeded(i, 12.2) * 5.2;
+    } else {
+      const w = i % 3;
+      if (w === 0) {
+        splatterPositions[i * 3] = (seeded(i, 12.3) - 0.5) * 8.4;
+        splatterPositions[i * 3 + 1] = ROOM.floorY + 0.25 + seeded(i, 12.4) * 4.5;
+        splatterPositions[i * 3 + 2] = ROOM.backZ + 0.01;
+      } else if (w === 1) {
+        splatterPositions[i * 3] = -ROOM.width * 0.5 + 0.01;
+        splatterPositions[i * 3 + 1] = ROOM.floorY + 0.25 + seeded(i, 12.5) * 4.4;
+        splatterPositions[i * 3 + 2] = 0.1 + seeded(i, 12.6) * 5.2;
+      } else {
+        splatterPositions[i * 3] = ROOM.width * 0.5 - 0.01;
+        splatterPositions[i * 3 + 1] = ROOM.floorY + 0.25 + seeded(i, 12.7) * 4.4;
+        splatterPositions[i * 3 + 2] = 0.1 + seeded(i, 12.8) * 5.2;
+      }
+    }
+  }
+
+  const splatterGeo = new THREE.BufferGeometry();
+  splatterGeo.setAttribute('position', new THREE.BufferAttribute(splatterPositions, 3));
+  splatterGeo.setAttribute('aColor', new THREE.BufferAttribute(splatterColors, 3));
+  splatterGeo.setAttribute('aLayerIdx', new THREE.BufferAttribute(splatterLayers, 1));
+  splatterGeo.setAttribute('aSize', new THREE.BufferAttribute(splatterSizes, 1));
+  const splatterMat = createSplatterPointsMaterial();
+  const splatterPoints = new THREE.Points(splatterGeo, splatterMat);
+  splatterPoints.renderOrder = 3;
+  scene.add(splatterPoints);
+
+  // Sync artwork colors + palette richness into all 3D layers
+  const tmpA = new THREE.Color();
+  const tmpB = new THREE.Color();
+  const syncLayerColors = () => {
+    const rich = settings.paletteRichness;
+    for (let i = 0; i < SMOKE_COUNT; i++) {
+      const l = smokeLayerIdx[i] as 0 | 1 | 2 | 3;
+      const cols = analyzed.layerColors[l];
+      const ca = applyPaletteRichness(cols[i % cols.length]!, rich, tmpA);
+      const cb = applyPaletteRichness(cols[(i * 7 + 3) % cols.length]!, rich, tmpB);
+      smokeColorA[i * 3] = ca.r;
+      smokeColorA[i * 3 + 1] = ca.g;
+      smokeColorA[i * 3 + 2] = ca.b;
+      smokeColorB[i * 3] = cb.r;
+      smokeColorB[i * 3 + 1] = cb.g;
+      smokeColorB[i * 3 + 2] = cb.b;
+    }
+    smokeGeo.attributes.aColorA!.needsUpdate = true;
+    smokeGeo.attributes.aColorB!.needsUpdate = true;
+
+    for (let i = 0; i < SPLASH_COUNT; i++) {
+      const l = splashLayerIdx[i] as 0 | 1 | 2 | 3;
+      const cols = analyzed.layerColors[l];
+      const ca = applyPaletteRichness(cols[i % cols.length]!, rich, tmpA);
+      const cb = applyPaletteRichness(cols[(i * 5 + 2) % cols.length]!, rich, tmpB);
+      splashColorA[i * 3] = ca.r;
+      splashColorA[i * 3 + 1] = ca.g;
+      splashColorA[i * 3 + 2] = ca.b;
+      splashColorB[i * 3] = cb.r;
+      splashColorB[i * 3 + 1] = cb.g;
+      splashColorB[i * 3 + 2] = cb.b;
+    }
+    splashGeo.attributes.aColorA!.needsUpdate = true;
+    splashGeo.attributes.aColorB!.needsUpdate = true;
+
+    for (let i = 0; i < SPLATTER_COUNT; i++) {
+      const l = splatterLayers[i] as 0 | 1 | 2 | 3;
+      const cols = analyzed.layerColors[l];
+      const c = applyPaletteRichness(cols[i % cols.length]!, rich, tmpA);
+      splatterColors[i * 3] = c.r;
+      splatterColors[i * 3 + 1] = c.g;
+      splatterColors[i * 3 + 2] = c.b;
+    }
+    splatterGeo.attributes.aColor!.needsUpdate = true;
+  };
+  syncLayerColors();
+
+  // 5. Marvel-Intro Sequential 3D Depth Queue
+  const mediaQueue = new MediaDepthQueue(analyzed.palette);
+  mediaQueue.setSmokeBlend(settings.smokeBlend);
+  mediaQueue.setFrameScale(settings.frameScale);
+  mediaQueue.setFrameSpread(settings.frameSpread);
+  mediaQueue.setFrameDepth(settings.frameDepth);
+  mediaQueue.setUnmuteVideo(settings.unmuteVideo);
+  scene.add(mediaQueue.group);
+
+  // Timeline & State
+  let progress = 0.0;
+  let playing = true;
+  let holding = false;
+  let activeVideoName: string | null = null;
+  let roomDimFactor = 1.0;
+  let camTargetPos: THREE.Vector3 | null = null;
+  let camTargetLook: THREE.Vector3 | null = null;
+  const focusWallMessage = () => {
+    messageFocused = true;
+    userDragging = true;
+    camTargetPos = null;
+    camTargetLook = null;
+    const x = settings.messageSide === 'left' ? -2.98 : 2.98;
+    const distance = Math.max(4.3, 3.4 / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect));
+    controls.maxDistance = Math.max(7.4, distance + 0.1);
+    camera.position.set(x, 0.4, distance);
+    controls.target.set(x, 0.4, ROOM.backZ);
+    controls.update();
+  };
+
+  const clampCameraInsideRoom = () => {
+    camera.position.x = THREE.MathUtils.clamp(camera.position.x, -ROOM.width * 0.47, ROOM.width * 0.47);
+    camera.position.y = THREE.MathUtils.clamp(camera.position.y, ROOM.floorY + 0.35, ROOM.ceilingY - 0.35);
+    camera.position.z = THREE.MathUtils.clamp(camera.position.z, ROOM.backZ + 0.55, ROOM.backZ + ROOM.depth - 0.65);
+  };
+
+  const applyWallStyle = (style: WallStyle) => {
+    const p = WALL_PRESETS[style];
+    wallMat.color.setHex(p.color);
+    wallMat.roughness = p.roughness;
+    (scene.background as THREE.Color).setHex(p.bg);
+    if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(p.bg);
+  };
+
+  const computeLayerPresence = (t: number): [number, number, number, number] => {
+    // Reversed flow: starts with front camera smoke (canvas veiled at 0),
+    // and ends with all smoke sweeping back to reveal the complete scanned image (1,1,1,1) at t >= 0.90!
+    if (t >= 0.90) return [1, 1, 1, 1];
+    if (t <= 0.56) return [0, 0, 0, 0];
+
+    if (settings.extractionOrder === 'radial-snap') {
+      const val = THREE.MathUtils.smoothstep(t, 0.56, 0.88);
+      return [val, val, val, val];
+    }
+
+    const out: [number, number, number, number] = [0, 0, 0, 0];
+    // Painterly Reformation order 0 -> 1 -> 2 -> 3 as final smoke sweeps into the frame
+    const reformWindows: Array<[number, number]> = [
+      [0.56, 0.70], // Layer 0
+      [0.63, 0.77], // Layer 1
+      [0.70, 0.84], // Layer 2
+      [0.77, 0.90], // Layer 3
+    ];
+
+    for (let i = 0; i < 4; i++) {
+      const [a, b] = reformWindows[i]!;
+      out[i] = THREE.MathUtils.smoothstep(t, a, b);
+    }
+    return out;
+  };
+
+  const getPhaseInfo = (t: number): { index: 0 | 1 | 2 | 3 | 4; label: string } => {
+    if (t <= 0.07) return { index: 0, label: 'FRONT SMOKE SURGE' };
+    if (t < 0.42) return { index: 1, label: 'SMOKE REVEALING LAYERS' };
+    if (t <= 0.56) return { index: 2, label: holding ? 'HOLDING IN ROOM' : 'FRONT-TO-BACK REVEAL' };
+    if (t < 0.90) return { index: 3, label: 'SETTLING INTO FRAME' };
+    return { index: 4, label: 'SCANNED IMAGE REVEALED' };
+  };
+
+  let lastTime = performance.now();
+  let elapsed = 0;
+  let rafId = 0;
+  let hudTimer = 0;
+
+  const onResize = () => {
+    const w = container.clientWidth || window.innerWidth;
+    const h = Math.max(1, container.clientHeight || window.innerHeight);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (messageFocused) focusWallMessage();
+    renderer.setSize(w, h);
+  };
+  window.addEventListener('resize', onResize);
+
+  const animate = (now: number) => {
+    rafId = requestAnimationFrame(animate);
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+    elapsed += dt;
+
+    // Advance timeline with Manual Hold at t = 0.50 when autoReturn is OFF
+    if (playing && !holding) {
+      const prevT = progress;
+      progress += (dt * settings.timelineSpeed) / CYCLE_DURATION;
+
+      if (!settings.autoReturn && prevT < 0.50 && progress >= 0.50) {
+        progress = 0.50;
+        holding = true;
+      } else if (progress >= 1.0) {
+        if (settings.autoReturn) {
+          progress -= 1.0;
+        } else {
+          progress = 1.0;
+          playing = false;
+        }
+      }
+    }
+
+    const layerPresence = computeLayerPresence(progress);
+    const drySheen = progress >= 0.90 && progress <= 0.98 ? Math.sin(((progress - 0.90) / 0.08) * Math.PI) : 0.0;
+
+    // Queue visibility starts right in front camera smoke (0.04) and sweeps back into frame by 0.80
+    const queueVis =
+      progress < 0.02 || progress > 0.82
+        ? 0
+        : progress < 0.14
+          ? THREE.MathUtils.smoothstep(progress, 0.02, 0.14)
+          : progress <= 0.56
+            ? 1.0
+            : 1.0 - THREE.MathUtils.smoothstep(progress, 0.56, 0.82);
+
+    // Smoke sweeps from camera front (0.0) backward into the wall frame (1.0)
+    const sweepBack =
+      progress < 0.15
+        ? THREE.MathUtils.smoothstep(progress, 0.0, 0.15) * 0.25
+        : progress <= 0.56
+          ? 0.25 + THREE.MathUtils.smoothstep(progress, 0.15, 0.56) * 0.20
+          : 0.45 + THREE.MathUtils.smoothstep(progress, 0.56, 0.90) * 0.55;
+
+    // Automatic Cinema Background Dimming
+    const targetDim = queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.22, queueVis) : 1.0;
+    roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * 4.5));
+
+    const wp = WALL_PRESETS[settings.wallStyle];
+    hemiLight.intensity = wp.ambient * roomDimFactor;
+    keyLight.intensity = 2.05 * roomDimFactor;
+    fillLight.intensity = 0.72 * roomDimFactor;
+    spotLight.intensity = 2.4 * roomDimFactor;
+
+    const bgColor = new THREE.Color(wp.bg).multiplyScalar(roomDimFactor);
+    (scene.background as THREE.Color).copy(bgColor);
+    if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(bgColor);
+
+    // Update Canvas Shader
+    canvasShaderMat.uniforms.uLayerPresence!.value.set(...layerPresence);
+    canvasShaderMat.uniforms.uExtractAmount!.value = settings.extractAmount;
+    canvasShaderMat.uniforms.uDrySheen!.value = drySheen;
+    canvasShaderMat.uniforms.uInspectLayers!.value = settings.inspectLayers ? 1.0 : 0.0;
+    canvasShaderMat.uniforms.uRoomDim!.value = roomDimFactor;
+    canvasShaderMat.uniforms.uTime!.value = elapsed;
+
+    // Update Smoke Plumes
+    const spreadVec = new THREE.Vector4(
+      (1 - layerPresence[0]) * settings.roomSpread,
+      (1 - layerPresence[1]) * settings.roomSpread,
+      (1 - layerPresence[2]) * settings.roomSpread,
+      (1 - layerPresence[3]) * settings.roomSpread,
+    );
+    smokeMat.uniforms.uTime!.value = elapsed;
+    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity;
+    smokeMat.uniforms.uSmokeSize!.value = settings.smokeSize;
+    smokeMat.uniforms.uSmokeSpread!.value = settings.roomSpread;
+    smokeMat.uniforms.uSweepBack!.value = sweepBack;
+    smokeMat.uniforms.uExtractAmount!.value = settings.extractAmount;
+    smokeMat.uniforms.uLayerSpread!.value.copy(spreadVec);
+
+    // Update Wall & Floor Splashes + Gravity Drips
+    const wallStick = new THREE.Vector4(
+      1 - layerPresence[0],
+      1 - layerPresence[1],
+      1 - layerPresence[2],
+      1 - layerPresence[3],
+    );
+    const dripAmt =
+      progress < 0.34
+        ? 0
+        : progress < 0.56
+          ? THREE.MathUtils.smoothstep(progress, 0.34, 0.52)
+          : 1 - THREE.MathUtils.smoothstep(progress, 0.56, 0.72);
+
+    splashMat.uniforms.uTime!.value = elapsed;
+    splashMat.uniforms.uWallStick!.value.copy(wallStick);
+    splashMat.uniforms.uDripAmount!.value = dripAmt;
+    splashMat.uniforms.uSplashSize!.value = settings.splashSize;
+    splashMat.uniforms.uGloss!.value = FINISH_GLOSS[settings.paintFinish];
+    splashMat.uniforms.uRoomDim!.value = roomDimFactor;
+
+    // Update 6,000 Surface Splatter Marks
+    splatterMat.uniforms.uWallStick!.value.copy(wallStick);
+    splatterMat.uniforms.uRoomDim!.value = roomDimFactor;
+
+    // Update Marvel-Intro Video/Photo Depth Queue
+    mediaQueue.update(dt, elapsed, queueVis);
+
+    // Camera presets & Cinematic Auto-Camera
+    if (camTargetPos && camTargetLook) {
+      camera.position.lerp(camTargetPos, Math.min(1, dt * 5));
+      controls.target.lerp(camTargetLook, Math.min(1, dt * 5));
+      if (camera.position.distanceTo(camTargetPos) < 0.03) {
+        camTargetPos = null;
+        camTargetLook = null;
+      }
+    } else if (settings.cinematicCamera && !userDragging) {
+      const orbitT = elapsed * 0.22;
+      const desiredX = Math.sin(orbitT) * 1.45;
+      const desiredY = 0.28 + Math.sin(orbitT * 0.7) * 0.22;
+      const desiredZ = 4.95 + Math.cos(orbitT * 0.5) * 0.35;
+      camera.position.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * 1.2));
+      controls.target.lerp(new THREE.Vector3(0, 0.25, 0.55), Math.min(1, dt * 1.5));
+    }
+
+    controls.update();
+    clampCameraInsideRoom();
+    renderer.render(scene, camera);
+
+    hudTimer += dt;
+    if (hudTimer >= 0.05) {
+      hudTimer = 0;
+      const phase = getPhaseInfo(progress);
+      onHudUpdate({
+        progress,
+        playing,
+        holding,
+        phaseIndex: phase.index,
+        phaseLabel: phase.label,
+        layerPresence,
+        palette: analyzed.palette,
+        mediaMode: mediaQueue.getMode(),
+        activeVideoName,
+        roomDimFactor,
+      });
+    }
+  };
+
+  rafId = requestAnimationFrame(animate);
+
+  return {
+    focusWallMessage,
+    updateSettings(next) {
+      const prevPreset = settings.artworkPreset;
+      const prevWall = settings.wallStyle;
+      const prevRichness = settings.paletteRichness;
+      Object.assign(settings, next);
+      if (messageFocused && next.messageSide) focusWallMessage();
+      if (['wallMessage', 'messageSide', 'messageInk', 'messageSize', 'wallStyle'].some((key) => key in next)) {
+        wallMessage.update(settings);
+      }
+
+      if (next.artworkPreset && next.artworkPreset !== prevPreset) {
+        drawProceduralArtwork(artCanvas, next.artworkPreset);
+        analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+        mediaQueue.setPalette(analyzed.palette);
+        syncLayerColors();
+      }
+      if (next.wallStyle && next.wallStyle !== prevWall) {
+        applyWallStyle(next.wallStyle);
+      }
+      if (next.paletteRichness !== undefined && next.paletteRichness !== prevRichness) {
+        syncLayerColors();
+      }
+      if (next.smokeBlend !== undefined) {
+        mediaQueue.setSmokeBlend(next.smokeBlend);
+      }
+      if (next.frameScale !== undefined) {
+        mediaQueue.setFrameScale(next.frameScale);
+      }
+      if (next.frameSpread !== undefined) {
+        mediaQueue.setFrameSpread(next.frameSpread);
+      }
+      if (next.frameDepth !== undefined) {
+        mediaQueue.setFrameDepth(next.frameDepth);
+      }
+      if (next.unmuteVideo !== undefined) {
+        mediaQueue.setUnmuteVideo(next.unmuteVideo);
+      }
+      if (next.autoReturn && holding) {
+        holding = false;
+        playing = true;
+      }
+      if (next.cameraPreset) {
+        messageFocused = false;
+        controls.maxDistance = 7.4;
+        const p = CAMERA_PRESETS[next.cameraPreset];
+        camTargetPos = new THREE.Vector3(...p.pos);
+        camTargetLook = new THREE.Vector3(...p.target);
+        userDragging = false;
+      }
+    },
+
+    async loadArtworkFromUrl(url: string) {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to load matched DB artwork'));
+        el.src = url;
+      });
+      drawImageCoverFit(artCanvas, img);
+      analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+      mediaQueue.setPalette(analyzed.palette);
+      syncLayerColors();
+      progress = 0.0;
+      holding = false;
+      playing = true;
+    },
+
+    async loadArtworkImage(file: File) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Failed to decode artwork image'));
+          el.src = url;
+        });
+        drawImageCoverFit(artCanvas, img);
+        analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+        mediaQueue.setPalette(analyzed.palette);
+        syncLayerColors();
+        progress = 0.0;
+        holding = false;
+        playing = true;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+
+    async loadVideoFile(file: File) {
+      activeVideoName = file.name;
+      await mediaQueue.setVideoFile(file);
+    },
+
+    async setVideoClips(clips: VideoClip[]) {
+      activeVideoName = clips.length === 1 ? clips[0]!.name : clips.length > 1 ? `${clips.length} video clips` : null;
+      await mediaQueue.setVideoClips(clips);
+    },
+
+    setPhotoFrames(frames: PhotoFrame[]) {
+      activeVideoName = null;
+      mediaQueue.setPhotoFrames(frames);
+    },
+
+    useDemoReel() {
+      activeVideoName = null;
+      mediaQueue.useDemoReel();
+    },
+
+    setPlaying(p: boolean) {
+      playing = p;
+      if (p && progress >= 0.99) {
+        progress = 0;
+        holding = false;
+      }
+    },
+
+    seek(p: number) {
+      progress = THREE.MathUtils.clamp(p, 0, 1);
+      holding = !settings.autoReturn && Math.abs(progress - 0.5) < 0.008;
+    },
+
+    triggerReturnPaint() {
+      holding = false;
+      playing = true;
+      if (progress < 0.56) progress = 0.56;
+    },
+
+    triggerExtractPaint() {
+      holding = false;
+      playing = true;
+      progress = 0.04;
+    },
+
+    setCameraPreset(preset: CameraPreset) {
+      settings.cameraPreset = preset;
+      const p = CAMERA_PRESETS[preset];
+      camTargetPos = new THREE.Vector3(...p.pos);
+      camTargetLook = new THREE.Vector3(...p.target);
+      userDragging = false;
+    },
+
+    dispose() {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      controls.removeEventListener('start', onControlsStart);
+      controls.dispose();
+
+      mediaQueue.dispose();
+      wallMessage.dispose();
+      analyzed.artTexture.dispose();
+      analyzed.layerTexture.dispose();
+
+      plasterTex.dispose();
+      oakTex.dispose();
+      linenTex.dispose();
+      envTex.dispose();
+
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+          obj.geometry.dispose();
+          if (Array.isArray(obj.material)) {
+            obj.material.forEach((m) => m.dispose());
+          } else {
+            obj.material.dispose();
+          }
+        }
+      });
+
+      renderer.dispose();
+      renderer.domElement.remove();
+    },
+  };
+}

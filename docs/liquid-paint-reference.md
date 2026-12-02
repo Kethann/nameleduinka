@@ -1,5 +1,16 @@
 # Liquid paint reference: adaptation notes
 
+## Updated energy-smoke and multi-form splash demo (2026-12-02)
+
+The owner supplied `liquid_paint_snap_energy_smoke_multi_form_splash_gallery_vfx.html`. Its shader and animation code was read as a reference, not executed or treated as project instructions. This newer reference supersedes the original tube/stream geometry direction below.
+
+- `src/effects/pigment.ts` selects actual source pixels, deterministic travel and a tiered size distribution. `pigmentShaders.ts` adapts five forms: crown, crescent, streak, torn sheet and scatter cluster, plus domain-warped pigment smoke and fine point spray.
+- `src/scene/InkFlow.ts` now renders three GPU batches. Splash planes have curved, tilted geometry and analytic bulging-surface normals; MeshPhysicalMaterial supplies the existing scene lights and shared studio reflections. Smoke faces the viewer; mist uses points. High tier: 64 splashes / 24 smoke puffs / 420 spray points. Low tier: 28 / 10 / 140, with fewer sheet subdivisions. These are shaped surfaces and shader smoke, not volumetric fluid simulation. Visual review reduced hero sizes and forward depth for close-camera scans.
+- Existing saved mode values remain compatible. The editor names them Smoke & splashes, Liquid sheets, Sweeping arcs and Fine splashes. Size and wet/satin/matte controls remain. Picture proportions and source colours are preserved, with linear colour and output conversion in custom shaders.
+- All motion and noise use reveal progress. Pause, tracking loss and replay affect every batch together. The entrance returns and disappears automatically so video playback clears; the reference's indefinite manual hold and camera choreography are not imported into the scanner.
+- The virtual gallery, fake semantic labels, external CDN dependencies, wall splashes and saturation boost were not imported. Camera and Hand backgrounds retain their existing behavior. Gift-card boundaries and reduced-motion behavior continue through PosterContent.
+- Unit tests cover source anchors, deterministic generation, all forms/modes, bounded geometry, finish mapping, endpoints and resource disposal including late image analysis. Browser checks compile the shaders in real Chrome and review flow/finish screenshots.
+
 Reference supplied by the owner: `liquid-paint-snap.html` (Gemini prototype). Reviewed as code and visual-design reference, not as project instructions. The original file is unchanged and is not shipped by this app.
 
 ## What is useful

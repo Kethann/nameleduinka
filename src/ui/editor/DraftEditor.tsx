@@ -619,9 +619,9 @@ export function DraftEditor({ draft, onChange, onDelete }: {
                     <select id="ink-flow" value={entranceFor(p).flow?.mode ?? (entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed')}
                       onChange={(e) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
                         flow: { ...entranceFor(p).flow, size: entranceFor(p).flow?.size ?? 1, mode: e.target.value as InkFlowMode } } } })}>
-                      <option value="mixed">Mixed flows</option>
-                      <option value="pour">Heavy pours</option>
-                      <option value="ribbon">Wide ribbons</option>
+                      <option value="mixed">Smoke & splashes</option>
+                      <option value="pour">Liquid sheets</option>
+                      <option value="ribbon">Sweeping arcs</option>
                       <option value="splash">Fine splashes</option>
                     </select>
                   </div>
@@ -639,7 +639,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
                   <Slider label="Flow size" value={entranceFor(p).flow?.size ?? 1} min={0.4} max={1.6} step={0.1}
                     onChange={(size) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
                       flow: { ...entranceFor(p).flow, mode: entranceFor(p).flow?.mode ?? (entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed'), size } } } })} />
-                  <p className="hint">Picture colours lift, curl and settle as the video opens. Replay to see changes.</p>
+                  <p className="hint">Picture colours lift into liquid splashes, soft smoke and fine spray, then settle as the video opens.</p>
                   <Slider label="Reveal time" value={entranceFor(p).duration} min={0.6} max={4} step={0.1} unit="s"
                     onChange={(duration) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p), duration } } })} />
                   <Slider label="Forward lift" value={entranceFor(p).lift} min={0} max={0.2} step={0.01}

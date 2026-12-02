@@ -9,26 +9,26 @@ const palette: ImagePigment[] = [{ rgb: [170, 30, 10], u: 0.2, v: 0.35, weight: 
 beforeEach(() => vi.mocked(imagePalette).mockReset().mockResolvedValue(palette));
 
 describe('picture ink renderer', () => {
-  it('uses bounded high/low geometry and finite, forward-facing vertices through the whole reveal', async () => {
+  it('uses three bounded GPU batches with finite source data and clears at both endpoints', async () => {
     for (const low of [false, true]) {
       const flow = new InkFlow('picture.jpg', 1.25, 'mixed', 1.6, low);
       await Promise.resolve();
-      expect(flow.group.children).toHaveLength((low ? 6 : 12) + 1);
+      expect(flow.group.children).toHaveLength(3);
+      const splash = flow.group.getObjectByName('pigment-splash') as THREE.Mesh<THREE.InstancedBufferGeometry>;
+      expect(splash.geometry.instanceCount).toBeLessThanOrEqual(low ? 28 : 64);
+      expect(splash.geometry.getAttribute('position').count).toBeLessThanOrEqual(low ? 49 : 121);
       for (const t of [0.01, 0.15, 0.5, 0.7, 0.9, 0.959]) {
         flow.update(t, null);
         for (const mesh of flow.group.children as THREE.Mesh[]) {
-          for (const name of ['position', 'normal', 'color']) {
+          for (const name of ['position', 'aOrigin', 'aTravel', 'aPigment', 'aNearby', 'aParams']) {
             const attr = mesh.geometry.getAttribute(name);
             if (attr) expect(Array.from(attr.array).every(Number.isFinite)).toBe(true);
-          }
-          if (!(mesh instanceof THREE.InstancedMesh)) {
-            const attr = mesh.geometry.getAttribute('position');
-            expect(attr.count).toBeLessThanOrEqual(410);
-            for (let i = 0; i < attr.count; i++) expect(attr.getZ(i)).toBeGreaterThan(0);
           }
         }
       }
       flow.update(1, null);
+      expect(flow.group.visible).toBe(false);
+      flow.update(0, null);
       expect(flow.group.visible).toBe(false);
       flow.dispose();
     }
@@ -37,18 +37,18 @@ describe('picture ink renderer', () => {
     const flow = new InkFlow('picture.jpg', 1, 'ribbon', 1, false, 'matte');
     await Promise.resolve();
     flow.update(0.4, null);
-    const mesh = flow.group.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
-    const positions = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const saved = Array.from(positions.array), version = positions.version;
+    const mesh = flow.group.getObjectByName('pigment-splash') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
+    const origins = mesh.geometry.getAttribute('aOrigin') as THREE.BufferAttribute;
+    const saved = Array.from(origins.array), version = origins.version;
     flow.update(0.4, null);
-    expect(positions.version).toBe(version);
+    expect(origins.version).toBe(version);
     flow.update(0.8, null);
     flow.update(0.4, null);
-    expect(Array.from(positions.array)).toEqual(saved);
-    const colours = mesh.geometry.getAttribute('color');
-    expect(new Set(Array.from(colours.array)).size).toBeGreaterThan(3);
+    expect(Array.from(origins.array)).toEqual(saved);
+    expect(mesh.material.userData.pigmentUniforms.uProgress.value).toBe(0.4);
+    expect(mesh.geometry.getAttribute('aPigment').getX(0)).not.toBe(mesh.geometry.getAttribute('aNearby').getX(0));
     expect(mesh.material.roughness).toBe(0.78);
-    expect(mesh.material.vertexColors).toBe(true);
+    expect(mesh.material.depthWrite).toBe(false);
     flow.dispose();
   });
   it('releases owned resources and ignores image analysis that finishes after disposal', async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paletteFromPixels } from '../src/analysis/imagePalette';
-import { inkFinishes, inkFlight, inkStreamPoint, makeInkStreams, type FlowPoint } from '../src/effects/inkFlow';
+import { inkDropPoint, inkFinishes, inkFlight, inkStreamPoint, makeInkStreams, type FlowPoint } from '../src/effects/inkFlow';
 import { entranceSchema } from '../src/content/schema';
 
 const pixels = new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 0]);
@@ -8,6 +8,23 @@ const palette = paletteFromPixels(pixels, 4, 1);
 const p = (): FlowPoint => ({ x: 0, y: 0, z: 0, radius: 0, flat: 0 });
 
 describe('picture palette ink', () => {
+  it('detached drops replay exactly, round off after launch and disappear before the reveal ends', () => {
+    for (const s of makeInkStreams(palette, 1.25, 'mixed', 1.6)) {
+      const birth = 0.16 + (s.seed % 3) * 0.025;
+      const early = inkDropPoint(s, 0, 10, birth + 0.04, p());
+      const late = inkDropPoint(s, 0, 10, birth + 0.22, p());
+      expect(early.radius).toBeGreaterThan(0);
+      expect(late.flat).toBeLessThan(early.flat);
+      expect(inkDropPoint(s, 0, 10, birth + 0.04, p())).toEqual(early);
+      for (let j = 0; j < 10; j++) {
+        expect(inkDropPoint(s, j, 10, 0, p()).radius).toBe(0);
+        expect(inkDropPoint(s, j, 10, 0.97, p()).radius).toBe(0);
+        for (let t = 0; t <= 1; t += 0.01) {
+          expect(Object.values(inkDropPoint(s, j, 10, t, p())).every(Number.isFinite)).toBe(true);
+        }
+      }
+    }
+  });
   it('uses only visible image colours with spatial origins and weights', () => {
     expect(palette).toHaveLength(2);
     expect(palette[0]!.rgb).toEqual([255, 0, 0]);
