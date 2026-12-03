@@ -56,6 +56,7 @@ export interface VfxSettings extends GallerySettings {
 }
 
 export const DEFAULT_VFX_SETTINGS: VfxSettings = {
+  targetVideo: false,
   artworkPlacement: { ...DEFAULT_MEDIA_PLACEMENT },
   videoPlacements: [], photoPlacements: [],
   smokeEnabled: true, smokeX: 0, smokeY: 0, smokeZ: 0,

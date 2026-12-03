@@ -3,7 +3,6 @@ import { controlValue } from '../../../content/controlValue';
 import { WALL_MESSAGE_LIMIT } from '../../../content/wallMessage';
 import { DEFAULT_MEDIA_PLACEMENT, type MediaPlacement } from '../../../content/gallerySettings';
 import type {
-  ArtworkPreset,
   CameraPreset,
   ExtractionOrder,
   PaintFinish,
@@ -17,6 +16,8 @@ import type {
 interface VfxDirectorPanelProps {
   children?: ReactNode;
   busy?: boolean;
+  canUndo: boolean;
+  onUndo: () => void;
   previewRevision?: number;
   onViewMessage: () => void;
   settings: VfxSettings;
@@ -31,16 +32,14 @@ interface VfxDirectorPanelProps {
   onAddPhotos: (files: FileList) => void;
   onRemovePhoto: (id: string) => void;
   onClearPhotos: () => void;
-  onUseDemoReel: () => void;
   onSelectMediaMode: (mode: 'video' | 'photos') => void;
-  onReturnPaint: () => void;
-  onExtractPaint: () => void;
-  onOpenScanner: () => void;
 }
 
 export function VfxDirectorPanel({
   children,
   busy,
+  canUndo,
+  onUndo,
   previewRevision = 0,
   onViewMessage,
   settings,
@@ -55,11 +54,7 @@ export function VfxDirectorPanel({
   onAddPhotos,
   onRemovePhoto,
   onClearPhotos,
-  onUseDemoReel,
   onSelectMediaMode,
-  onReturnPaint,
-  onExtractPaint,
-  onOpenScanner,
 }: VfxDirectorPanelProps) {
   const [open, setOpen] = useState(true);
   const [selectedMedia, setSelectedMedia] = useState('video:0');
@@ -69,6 +64,7 @@ export function VfxDirectorPanel({
     ...photoFrames.map((photo, index) => ({ key: `photo:${index}`, label: `Photo ${index + 1}: ${photo.name}`, index, kind: 'photoPlacements' as const })),
   ];
   const selected = mediaOptions.find((item) => item.key === selectedMedia) ?? mediaOptions[0];
+  const onFrameVideo = selected?.key === 'video:0' && settings.targetVideo;
   const placement = selected?.kind === 'artworkPlacement' ? settings.artworkPlacement
     : selected ? settings[selected.kind][selected.index] ?? DEFAULT_MEDIA_PLACEMENT : DEFAULT_MEDIA_PLACEMENT;
   const updatePlacement = (patch: Partial<MediaPlacement>) => {
@@ -85,8 +81,16 @@ export function VfxDirectorPanel({
   const artInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
-
-  const isSettled = hud.progress >= 0.96 || hud.progress <= 0.06;
+  const bodyId = useId();
+  const targetStepRef = useRef<HTMLElement>(null);
+  const mediaStepRef = useRef<HTMLElement>(null);
+  const saveStepRef = useRef<HTMLDivElement>(null);
+  const effectsStepRef = useRef<HTMLElement>(null);
+  const jumpTo = (element: HTMLElement | null) => {
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: 'start', behavior: 'instant' });
+  };
 
   return (
     <aside className={`lpv-director ${open ? 'open' : 'collapsed'}`} aria-label="VFX Director">
@@ -96,71 +100,29 @@ export function VfxDirectorPanel({
           className="lpv-director-toggle"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
+          aria-controls={bodyId}
         >
           <span>VFX Director</span>
           <span>{open ? '▾' : '▸'}</span>
         </button>
-        <a className="lpv-editor-link" href="#/editor" title="Open AR Creator Studio">
-          Creator portal
-        </a>
+        <button type="button" className="lpv-undo" onClick={onUndo} disabled={busy || !canUndo}
+          title="Undo settings, text or positioning. Media changes and project deletion are not included." aria-label="Undo edit">↶ Undo</button>
         <a className="lpv-editor-link" href="#/">Viewer</a>
       </div>
 
       {open && (
-        <div className="lpv-director-body">
-          {children}
+        <div className="lpv-director-body" id={bodyId}>
+          <nav className="lpv-step-nav" aria-label="Creator steps">
+            <button type="button" onClick={() => jumpTo(targetStepRef.current)}>Target</button>
+            <button type="button" onClick={() => jumpTo(mediaStepRef.current)}>Media</button>
+            <button type="button" onClick={() => jumpTo(saveStepRef.current)}>Save</button>
+            <button type="button" onClick={() => jumpTo(effectsStepRef.current)}>Effects</button>
+          </nav>
           <fieldset className="lpv-creator-fields" disabled={busy}>
-          <section className="lpv-sec" aria-labelledby="wall-message-heading">
-            <h4 id="wall-message-heading">Write on the wall</h4>
-            <label className="lpv-field-label" htmlFor="wall-message">Your message</label>
-            <textarea id="wall-message" className="lpv-message-input" rows={3}
-              placeholder="Leave a little memory…" maxLength={WALL_MESSAGE_LIMIT}
-              value={settings.wallMessage}
-              onChange={(e) => onChangeSettings({ wallMessage: e.target.value })} />
-            <small>Virtual handwriting · {settings.wallMessage.length}/{WALL_MESSAGE_LIMIT}. Saved when you finalize.</small>
-            <div className="lpv-chip-row" aria-label="Message placement">
-              {(['left', 'right'] as const).map((side) => (
-                <button key={side} type="button" className={`lpv-chip ${settings.messageSide === side ? 'active' : ''}`}
-                  aria-pressed={settings.messageSide === side}
-                  onClick={() => onChangeSettings({ messageSide: side })}>{side === 'left' ? 'Left of picture' : 'Right of picture'}</button>
-              ))}
-            </div>
-            <div className="lpv-chip-row" aria-label="Message ink">
-              {(['auto', 'red', 'blue'] as const).map((ink) => (
-                <button key={ink} type="button" className={`lpv-chip ${settings.messageInk === ink ? 'active' : ''}`}
-                  aria-pressed={settings.messageInk === ink}
-                  onClick={() => onChangeSettings({ messageInk: ink })}>{ink === 'auto' ? 'Auto ink' : ink === 'red' ? 'Red ink' : 'Blue ink'}</button>
-              ))}
-            </div>
-            <label className="lpv-field-label" htmlFor="wall-message-size">Writing size</label>
-            <input id="wall-message-size" type="range" min="0.65" max="1.4" step="0.05"
-              value={settings.messageSize} onChange={(e) => onChangeSettings({ messageSize: Number(e.target.value) })} />
-            <button type="button" className="lpv-btn-wide" disabled={!settings.wallMessage.trim()}
-              onClick={() => { onViewMessage(); setOpen(false); }}>View message</button>
-            <button type="button" className="lpv-btn-sm" disabled={!settings.wallMessage}
-              onClick={() => onChangeSettings({ wallMessage: '' })}>Clear message</button>
-          </section>
           {/* Artwork Source */}
-          <section className="lpv-sec">
-            <h4>Artwork Source</h4>
-            <div className="lpv-chip-row">
-              {(
-                [
-                  ['portrait', 'Portrait'],
-                  ['crimson', 'Crimson'],
-                  ['floral', 'Floral'],
-                ] as Array<[ArtworkPreset, string]>
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`lpv-chip ${settings.artworkPreset === id ? 'active' : ''}`}
-                  onClick={() => onChangeSettings({ artworkPreset: id })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+          <section className="lpv-sec lpv-target-step" ref={targetStepRef} tabIndex={-1} aria-label="Target image">
+            <h4>1 · Target image</h4>
+            <small>Upload the printed picture viewers will scan.</small>
             <input
               ref={artInputRef}
               aria-label="Upload artwork"
@@ -174,16 +136,16 @@ export function VfxDirectorPanel({
               }}
             />
             <button type="button" className="lpv-btn-wide" onClick={() => artInputRef.current?.click()}>
-              Upload Painting / Photo
-            </button>
-            <button type="button" className="lpv-btn-wide primary" onClick={onOpenScanner}>
-              Scan Physical Image (Camera)
+              Upload target image
             </button>
           </section>
 
           {/* Marvel-Intro Media Depth Queue */}
-          <section className="lpv-sec">
-            <h4>Videos & photo layers ({hud.mediaMode})</h4>
+          <section className="lpv-sec lpv-media-step" ref={mediaStepRef} tabIndex={-1} aria-label="Reveal media">
+            <h4>2 · Reveal video & optional photos</h4>
+            <small>The first video is the main reveal. Additional media can float around the frame.</small>
+            <label><input type="checkbox" aria-label="Reveal main video inside target frame" checked={settings.targetVideo} onChange={(event) => onChangeSettings({ targetVideo: event.target.checked })} /> Reveal main video inside the target frame</label>
+            <small>On-frame video follows Main artwork & border. Turn off on-frame reveal to position the first video as a floating layer. Preview photos switches to the photo-layer view.</small>
             <div className="lpv-btn-row">
               <input
                 ref={videoInputRef}
@@ -265,12 +227,6 @@ export function VfxDirectorPanel({
               </div>
             )}
 
-            {hud.mediaMode !== 'demo' && (
-              <button type="button" className="lpv-btn-wide subtle" onClick={onUseDemoReel}>
-                Switch to Demo Reel
-              </button>
-            )}
-
             <div className="lpv-chip-row" aria-label="Preview media">
               <button type="button" className={`lpv-chip ${hud.mediaMode === 'video' ? 'active' : ''}`}
                 disabled={!videoClips.length} aria-pressed={hud.mediaMode === 'video'} onClick={() => onSelectMediaMode('video')}>Preview videos</button>
@@ -282,11 +238,15 @@ export function VfxDirectorPanel({
               <select id="gallery-layer" value={selected.key} onChange={(event) => setSelectedMedia(event.target.value)}>
                 {mediaOptions.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
               </select>
-              <small>{selected.kind === 'artworkPlacement' ? 'Moves the main picture and its border together; smoke and floating layers have separate controls.'
+              {!onFrameVideo && <><small>{selected.kind === 'artworkPlacement' ? 'Moves the main picture and its border together; smoke and floating layers have separate controls.'
                 : 'Offsets follow this media through the animated depth queue.'} Width and height stretch the frame; they do not crop the source.</small>
-              <small>Drag a slider or type a value. Enter applies; Escape cancels a typed edit.</small>
+              <small>Drag a slider or type a value. Enter applies; Escape cancels a typed edit.</small></>}
               <label className="lpv-check"><input type="checkbox" checked={placement.visible}
                 onChange={(event) => updatePlacement({ visible: event.target.checked })} /><span>Show selected layer</span></label>
+              {onFrameVideo ? <>
+                <small>This video uses the target frame's position and proportions. Turn off on-frame reveal above to move it separately.</small>
+                <button type="button" className="lpv-btn-wide" onClick={() => setSelectedMedia('artwork')}>Edit target frame</button>
+              </> : <>
               {([
                 ['x', 'Layer left / right', -3, 3, 0.05], ['y', 'Layer up / down', -2, 2, 0.05],
                 ['z', 'Layer depth', -2, 2, 0.05], ['scale', 'Layer size', 0.2, 2, 0.05],
@@ -299,6 +259,7 @@ export function VfxDirectorPanel({
                 <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ width: 1, height: 1 })}>Restore proportions</button>
               </div>
               <button type="button" className="lpv-btn-wide" onClick={() => updatePlacement(DEFAULT_MEDIA_PLACEMENT)}>Reset selected layer</button>
+              </>}
             </div>}
 
             <label className="lpv-check">
@@ -317,16 +278,11 @@ export function VfxDirectorPanel({
               />
               <span>Unmute Uploaded Video</span>
             </label>
+            <details className="lpv-advanced">
+            <summary>All floating media</summary>
+            <small>Changes all floating frames together. Use Edit a layer for one item.</small>
             <SliderField
-              label="Smoke Edge Blend"
-              value={settings.smokeBlend}
-              min={0}
-              max={1.0}
-              step={0.01}
-              onChange={(v) => onChangeSettings({ smokeBlend: v })}
-            />
-            <SliderField
-              label="Frame Scale"
+              label="Floating media size"
               value={settings.frameScale}
               min={0.4}
               max={2.2}
@@ -334,7 +290,7 @@ export function VfxDirectorPanel({
               onChange={(v) => onChangeSettings({ frameScale: v })}
             />
             <SliderField
-              label="Frame Spread"
+              label="Floating media spacing"
               value={settings.frameSpread}
               min={0.15}
               max={2.0}
@@ -342,18 +298,51 @@ export function VfxDirectorPanel({
               onChange={(v) => onChangeSettings({ frameSpread: v })}
             />
             <SliderField
-              label="Frame Depth"
+              label="Floating media depth"
               value={settings.frameDepth}
               min={0.5}
               max={1.5}
               step={0.02}
               onChange={(v) => onChangeSettings({ frameDepth: v })}
             />
+            </details>
+          </section>
+
+          <div className="lpv-save-step" ref={saveStepRef} tabIndex={-1} role="group" aria-label="Save and projects">{children}</div>
+          <section className="lpv-sec" aria-labelledby="wall-message-heading">
+            <h4 id="wall-message-heading">Write on the wall</h4>
+            <label className="lpv-field-label" htmlFor="wall-message">Your message</label>
+            <textarea id="wall-message" className="lpv-message-input" rows={3}
+              placeholder="Leave a little memory…" maxLength={WALL_MESSAGE_LIMIT}
+              value={settings.wallMessage}
+              onChange={(e) => onChangeSettings({ wallMessage: e.target.value })} />
+            <small>Virtual handwriting · {settings.wallMessage.length}/{WALL_MESSAGE_LIMIT}. Saved when you finalize.</small>
+            <div className="lpv-chip-row" aria-label="Message placement">
+              {(['left', 'right'] as const).map((side) => (
+                <button key={side} type="button" className={`lpv-chip ${settings.messageSide === side ? 'active' : ''}`}
+                  aria-pressed={settings.messageSide === side}
+                  onClick={() => onChangeSettings({ messageSide: side })}>{side === 'left' ? 'Left of picture' : 'Right of picture'}</button>
+              ))}
+            </div>
+            <div className="lpv-chip-row" aria-label="Message ink">
+              {(['auto', 'red', 'blue'] as const).map((ink) => (
+                <button key={ink} type="button" className={`lpv-chip ${settings.messageInk === ink ? 'active' : ''}`}
+                  aria-pressed={settings.messageInk === ink}
+                  onClick={() => onChangeSettings({ messageInk: ink })}>{ink === 'auto' ? 'Auto ink' : ink === 'red' ? 'Red ink' : 'Blue ink'}</button>
+              ))}
+            </div>
+            <label className="lpv-field-label" htmlFor="wall-message-size">Writing size</label>
+            <input id="wall-message-size" type="range" min="0.65" max="1.4" step="0.05"
+              value={settings.messageSize} onChange={(e) => onChangeSettings({ messageSize: Number(e.target.value) })} />
+            <button type="button" className="lpv-btn-wide" disabled={!settings.wallMessage.trim()}
+              onClick={() => { onViewMessage(); setOpen(false); }}>View message</button>
+            <button type="button" className="lpv-btn-sm" disabled={!settings.wallMessage}
+              onClick={() => onChangeSettings({ wallMessage: '' })}>Clear message</button>
           </section>
 
           {/* Style & Camera Presets */}
-          <section className="lpv-sec">
-            <h4>Finish, Room & Camera</h4>
+          <section className="lpv-sec" ref={effectsStepRef} tabIndex={-1} aria-label="Effects and room">
+            <h4>Paint & room</h4>
             <div className="lpv-field-label">Paint Finish</div>
             <div className="lpv-chip-row">
               {(
@@ -413,7 +402,7 @@ export function VfxDirectorPanel({
               ))}
             </div>
 
-            <div className="lpv-field-label">Camera Views</div>
+            <div className="lpv-field-label">Preview angle</div>
             <div className="lpv-chip-row">
               {(
                 [
@@ -437,7 +426,7 @@ export function VfxDirectorPanel({
 
           {/* Tuning Sliders */}
           <section className="lpv-sec">
-            <h4>VFX Parameters</h4>
+            <h4>Smoke & splashes</h4>
             <label className="lpv-check"><input type="checkbox" checked={settings.smokeEnabled}
               onChange={(event) => onChangeSettings({ smokeEnabled: event.target.checked })} /><span>Show smoke</span></label>
             <small>Show smoke controls plumes and frame auras. Position, density and size adjust the plumes; Smoke Edge Blend adjusts media edges.</small>
@@ -479,6 +468,8 @@ export function VfxDirectorPanel({
               step={0.05}
               onChange={(v) => onChangeSettings({ smokeSize: v })}
             />
+            <SliderField label="Smoke Edge Blend" value={settings.smokeBlend} min={0} max={1} step={0.01}
+              onChange={(value) => onChangeSettings({ smokeBlend: value })} />
             <SliderField
               label="Room Flow Spread"
               value={settings.roomSpread}
@@ -487,6 +478,8 @@ export function VfxDirectorPanel({
               step={0.02}
               onChange={(v) => onChangeSettings({ roomSpread: v })}
             />
+            <details className="lpv-advanced">
+            <summary>Colour tuning</summary>
             <SliderField
               label="Palette Richness"
               value={settings.paletteRichness}
@@ -495,6 +488,11 @@ export function VfxDirectorPanel({
               step={0.01}
               onChange={(v) => onChangeSettings({ paletteRichness: v })}
             />
+            </details>
+          </section>
+
+          <section className="lpv-sec">
+            <h4>Playback</h4>
             <SliderField
               label="Timeline Speed"
               value={settings.timelineSpeed}
@@ -503,10 +501,6 @@ export function VfxDirectorPanel({
               step={0.05}
               onChange={(v) => onChangeSettings({ timelineSpeed: v })}
             />
-          </section>
-
-          {/* Behavior Toggles */}
-          <section className="lpv-sec">
             <label className="lpv-check">
               <input
                 type="checkbox"
@@ -521,26 +515,9 @@ export function VfxDirectorPanel({
                 checked={settings.cinematicCamera}
                 onChange={(e) => onChangeSettings({ cinematicCamera: e.target.checked })}
               />
-              <span>Cinematic Camera</span>
+              <span>Automatic orbit</span>
             </label>
-            <label className="lpv-check">
-              <input
-                type="checkbox"
-                checked={settings.inspectLayers}
-                onChange={(e) => onChangeSettings({ inspectLayers: e.target.checked })}
-              />
-              <span>Inspect 4-Layer Map</span>
-            </label>
-
-            {isSettled ? (
-              <button type="button" className="lpv-btn-wide primary" onClick={onExtractPaint}>
-                ✦ Extract Paint
-              </button>
-            ) : (
-              <button type="button" className="lpv-btn-wide primary" onClick={onReturnPaint}>
-                ↺ Return Paint
-              </button>
-            )}
+            <small>Play, pause and Extract / Return are in the timeline below the preview.</small>
           </section>
           </fieldset>
         </div>
@@ -572,7 +549,6 @@ function SliderField({
     <div className="lpv-slider" role="group" aria-labelledby={id}>
       <div className="lpv-slider-head">
         <span id={id}>{label}</span>
-        <output aria-hidden="true">{value.toFixed(2)}</output>
       </div>
       <div className="lpv-slider-controls">
       <input

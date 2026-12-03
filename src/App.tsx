@@ -18,8 +18,9 @@ function useHashRoute() {
 
 export function App() {
   const hash = resolveAppRoute(location.pathname, useHashRoute());
-  if (hash === '#/editor/gallery') return <LiquidPaintVfx key="creator-gallery" creator />;
-  if (hash.startsWith('#/editor')) {
+  if (hash.startsWith('#/editor')) return <LiquidPaintVfx key="creator-gallery" creator />;
+  // Compatibility workspace for older content; not part of creator navigation.
+  if (hash === '#/legacy-editor') {
     return (
       <Suspense fallback={<div className="panel center"><p>Loading the creator…</p></div>}>
         <Editor />

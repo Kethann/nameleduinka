@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import puppeteer, { KnownDevices } from 'puppeteer-core';
 import { preview } from 'vite';
 import { findChrome } from './chrome.mjs';
@@ -22,6 +23,8 @@ try {
   await page.waitForSelector('.lpv-start');
   await page.goto(base + '?tier=low#/editor/gallery', { waitUntil: 'networkidle0' });
   await page.waitForSelector('.lpv-canvas-host canvas');
+  await (await page.$('input[aria-label="Upload artwork"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));
+  await page.waitForSelector('.lpv-empty-stage', { hidden: true });
   await page.waitForSelector('.lpv-finalize input');
   assert.equal(await page.$eval('.lpv-finalize input', (el) => getComputedStyle(el).fontSize), '16px');
   await page.tap('.lpv-mode-switch button[aria-pressed="true"]');
@@ -51,12 +54,11 @@ try {
   });
   await page.$eval('.lpv-canvas-host', (el) => { el.style.width = ''; });
   await page.setViewport({ width: 844, height: 390, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
-  await page.waitForFunction(() => Math.round(document.querySelector('canvas').getBoundingClientRect().width) === 844);
+  await page.waitForFunction(() => Math.round(document.querySelector('canvas').getBoundingClientRect().width) === 844 - 368);
   assert(await page.evaluate(() => {
-    const hud = document.querySelector('.lpv-hud-tl').getBoundingClientRect();
     const mode = document.querySelector('.lpv-mode-switch').getBoundingClientRect();
     const director = document.querySelector('.lpv-director').getBoundingClientRect();
-    return hud.bottom <= mode.top && director.bottom <= mode.top && hud.right <= director.left;
+    return !document.querySelector('.lpv-hud-tl') && director.bottom <= mode.top && director.right <= mode.left;
   }), 'Landscape controls must not overlap');
   await page.screenshot({ path: '.e2e/touch-landscape.png' });
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);

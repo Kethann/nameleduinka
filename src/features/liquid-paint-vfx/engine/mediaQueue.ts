@@ -68,10 +68,32 @@ export class MediaDepthQueue {
   readonly group = new THREE.Group();
   private slots: DepthSlot[] = [];
   private mode: MediaMode = 'demo';
+  private targetOnFrame = false;
+  private playing = true;
+  private suspended = false;
+  setPlaying(playing: boolean): void {
+    this.playing = playing;
+    this.syncPlayback();
+  }
+  setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    this.syncPlayback();
+  }
+  private syncPlayback(): void {
+    for (const slot of this.slots) {
+      if (!slot.videoEl) continue;
+      if (this.playing && !this.suspended && this.videoPlacements[slot.index]?.visible !== false) {
+        if (slot.videoEl.paused) void slot.videoEl.play().catch(() => {});
+      }
+      else slot.videoEl.pause();
+    }
+  }
+  getTargetVideoTexture(): THREE.VideoTexture | null {
+    return this.mode === 'video' && this.videoPlacements[0]?.visible !== false ? this.slots[0]?.videoTex ?? null : null;
+  }
   private photoFrames: PhotoFrame[] = [];
   private videoClips: VideoClip[] = [];
   private videoUrl: string | null = null;
-  private videoDuration = 12;
   private nextSegmentId = SLOT_COUNT;
   private palette: PaletteSwatch[] = [];
   private unmuteVideo = false;
@@ -82,6 +104,7 @@ export class MediaDepthQueue {
   setPlacements(videos: MediaPlacement[], photos: MediaPlacement[]): void {
     this.videoPlacements = videos;
     this.photoPlacements = photos;
+    this.syncPlayback();
   }
   private frameScale = 1.0;
   private frameSpread = 1.0;
@@ -227,7 +250,8 @@ export class MediaDepthQueue {
     }
 
     this.mode = 'video';
-    const activeSlots = clips.length === 1 ? SLOT_COUNT : Math.min(SLOT_COUNT, clips.length);
+    // One decoder per clip, including a single on-frame video. Never make four copies.
+    const activeSlots = Math.min(SLOT_COUNT, clips.length);
 
     const loadPromises = this.slots.map(
       (slot, i) =>
@@ -247,8 +271,6 @@ export class MediaDepthQueue {
           video.preload = 'auto';
 
           const onLoaded = () => {
-            const dur = Number.isFinite(video.duration) && video.duration > 0.5 ? video.duration : 12;
-            this.videoDuration = dur;
             const tex = new THREE.VideoTexture(video);
             tex.colorSpace = THREE.SRGBColorSpace;
             tex.minFilter = THREE.LinearFilter;
@@ -258,7 +280,7 @@ export class MediaDepthQueue {
             slot.mesh.material.uniforms.uTex!.value = tex;
             slot.segmentId = i;
             slot.progress = ((0.64 - i * 0.25) + 1.0) % 1.0;
-            void video.play().catch(() => {});
+            this.syncPlayback();
             resolve();
           };
 
@@ -266,11 +288,7 @@ export class MediaDepthQueue {
             clearTimeout(timer);
             video.removeEventListener('canplay', ready);
             video.removeEventListener('error', failed);
-            video.removeEventListener('loadedmetadata', seek);
             this.pendingLoads.delete(cancel);
-          };
-          const seek = () => {
-            if (clips.length === 1 && Number.isFinite(video.duration)) video.currentTime = (i * video.duration / SLOT_COUNT) % video.duration;
           };
           const ready = () => { cleanup(); onLoaded(); };
           const cancel = () => {
@@ -283,7 +301,6 @@ export class MediaDepthQueue {
           };
           const timer = setTimeout(failed, 30000);
           this.pendingLoads.add(cancel);
-          video.addEventListener('loadedmetadata', seek, { once: true });
           video.addEventListener('canplay', ready, { once: true });
           video.addEventListener('error', failed, { once: true });
           video.load();
@@ -330,6 +347,7 @@ export class MediaDepthQueue {
     let bestScore = -1;
     for (const s of this.slots) {
       if (!s.videoEl) continue;
+      if (this.targetOnFrame && s.index !== 0) continue;
       if (this.videoPlacements[s.index % Math.max(1, this.videoClips.length)]?.visible === false) continue;
       const dist = Math.abs(s.progress - 0.65);
       const score = 1 - dist;
@@ -344,7 +362,7 @@ export class MediaDepthQueue {
       const shouldHear = this.unmuteVideo && this.visibility > 0.15 && s === heroSlot;
       s.videoEl.muted = !shouldHear;
       if (shouldHear) {
-        const fade = Math.max(0, Math.min(1, 1 - Math.abs(s.progress - 0.65) * 2.5));
+        const fade = this.targetOnFrame ? 1 : Math.max(0, Math.min(1, 1 - Math.abs(s.progress - 0.65) * 2.5));
         s.videoEl.volume = fade * this.visibility;
       }
     }
@@ -487,14 +505,16 @@ export class MediaDepthQueue {
     slot.canvasTex.needsUpdate = true;
   }
 
-  update(dt: number, elapsed: number, visibility: number): void {
+  update(dt: number, elapsed: number, visibility: number, targetOnFrame = false, playing = true): void {
+    if (this.playing !== playing) this.setPlaying(playing);
     this.visibility = visibility;
+    this.targetOnFrame = targetOnFrame;
 
     // ZERO DUPLICATE GUARANTEE for Multi-Photo & Multi-Video Stacks:
     const activeCount =
       this.mode === 'photos'
         ? Math.min(SLOT_COUNT, Math.max(1, this.photoFrames.length))
-        : this.mode === 'video' && this.videoClips.length > 1
+        : this.mode === 'video'
           ? Math.min(SLOT_COUNT, this.videoClips.length)
           : SLOT_COUNT;
 
@@ -502,6 +522,11 @@ export class MediaDepthQueue {
 
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i]!;
+      if (targetOnFrame && this.mode === 'video' && i % Math.max(1, this.videoClips.length) === 0) {
+        // The main clip belongs to the target, not the moving queue. Never seek it as a queue slot wraps.
+        slot.mesh.visible = false;
+        continue;
+      }
       if (i >= activeCount || visibility <= 0.01) {
         slot.mesh.visible = false;
         continue;
@@ -514,15 +539,7 @@ export class MediaDepthQueue {
         if (slot.progress >= 1.0) {
           slot.progress -= 1.0;
           slot.segmentId = this.nextSegmentId++;
-          if (this.mode === 'video' && slot.videoEl) {
-            const dur = this.videoDuration || 12;
-            const targetTime = ((slot.segmentId * (dur / SLOT_COUNT)) % dur);
-            try {
-              slot.videoEl.currentTime = targetTime;
-            } catch {
-              /* ignore */
-            }
-          }
+          // Let video playback loop naturally; repositioning a frame must not seek its decoder.
         }
       }
 
@@ -550,6 +567,7 @@ export class MediaDepthQueue {
         : this.mode === 'video' ? this.videoPlacements[slot.index % Math.max(1, this.videoClips.length)] : undefined)
         ?? DEFAULT_MEDIA_PLACEMENT;
       const placed = placeMedia({ x: swayX, y: swayY, z, scale }, placement);
+      if (!placement.visible) { slot.mesh.visible = false; continue; }
       slot.mesh.position.set(placed.x, placed.y, placed.z);
       slot.mesh.rotation.set(0, -side * 0.08 * (1 - slot.progress), placed.rotation);
       slot.mesh.scale.set(placed.width, placed.height, placed.size);

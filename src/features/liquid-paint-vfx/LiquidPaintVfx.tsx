@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PreparedGalleryExperience } from '../../content/prepareGalleryExperience';
 import { prepareGalleryExperience } from '../../content/prepareGalleryExperience';
-import { draftsToManifest, getDraft, listDrafts, type Draft } from '../../content/drafts';
+import { deleteDraft, draftsToManifest, getDraft, listDrafts, type Draft } from '../../content/drafts';
+import { buildContentPack } from '../../content/exportPack';
+import { EditHistory } from '../../content/editHistory';
 import { finalizeGallery } from '../../content/finalizeGallery';
 import type { GalleryViewMode } from '../../content/gallerySettings';
 import { CameraScanOverlay } from './components/CameraScanOverlay';
@@ -50,7 +52,8 @@ async function fileToPhotoFrame(file: File): Promise<PhotoFrame> {
 
 export function LiquidPaintVfx({ creator = false }: { creator?: boolean }) {
   const [entry, setEntry] = useState<{ file?: File } | null>(null);
-  if (creator) return <Gallery creator />;
+  const [projectRevision, setProjectRevision] = useState(0);
+  if (creator) return <Gallery key={projectRevision} creator onNew={() => setProjectRevision((v) => v + 1)} />;
   if (entry) return <Gallery creator={false} initialFile={entry.file} onHome={() => setEntry(null)} />;
   return <main className="lpv-start">
     <div className="lpv-start-content">
@@ -62,7 +65,7 @@ export function LiquidPaintVfx({ creator = false }: { creator?: boolean }) {
       <p>Discover the experience waiting<br className="lpv-start-break" /> inside your picture.</p>
       <div className="lpv-start-actions">
         <button type="button" onClick={() => setEntry({})}><StartIcon /><span>Scan image</span><span className="lpv-start-arrow" aria-hidden="true">↗</span></button>
-        <label><StartIcon upload /><span>Upload image</span><span className="lpv-start-arrow" aria-hidden="true">↗</span><input type="file" accept="image/*" aria-label="Upload image" onChange={(event) => {
+        <label className="lpv-start-upload" title="Upload image"><StartIcon upload /><input type="file" accept="image/*" aria-label="Upload image" onChange={(event) => {
           const file = event.target.files?.[0]; if (file) setEntry({ file });
         }} /></label>
       </div>
@@ -78,7 +81,7 @@ function StartIcon({ upload = false }: { upload?: boolean }) {
   </svg>;
 }
 
-function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFile?: File; onHome?: () => void }) {
+function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; initialFile?: File; onHome?: () => void; onNew?: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<GalleryVfxController | null>(null);
   const photoFramesRef = useRef<PhotoFrame[]>([]);
@@ -86,7 +89,11 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
   const experienceRef = useRef<PreparedGalleryExperience | null>(null);
   const view = useGalleryView(controllerRef);
 
-  const [settings, setSettings] = useState<VfxSettings>(DEFAULT_VFX_SETTINGS);
+  const initialSettings: VfxSettings = creator
+    ? { ...DEFAULT_VFX_SETTINGS, targetVideo: true, cinematicCamera: false, cameraPreset: 'front-canvas', smokeDensity: 0.55, smokeSize: 0.8 }
+    : DEFAULT_VFX_SETTINGS;
+  const [settings, setSettings] = useState<VfxSettings>(initialSettings);
+  const targetSource = useRef<{ blob: Blob; aspect: number } | null>(null);
   const [hud, setHud] = useState<VfxHudState>(INITIAL_HUD);
   const [photoFrames, setPhotoFrames] = useState<PhotoFrame[]>([]);
   const [videoClips, setVideoClips] = useState<VideoClip[]>([]);
@@ -104,9 +111,26 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
   const [scanPicture, setScanPicture] = useState('');
   const [hasChanges, setHasChanges] = useState(true);
   const [previewRevision, setPreviewRevision] = useState(0);
-  const markChanged = () => { setHasChanges(true); };
+  const [hasTarget, setHasTarget] = useState(false);
+  const [projectSelection, setProjectSelection] = useState('');
+  const editHistory = useRef(new EditHistory<{ settings: VfxSettings; title: string; defaultMode: GalleryViewMode }>());
+  const editState = useRef({ settings, title, defaultMode });
+  const [canUndo, setCanUndo] = useState(false);
+  const clearHistory = useCallback(() => { editHistory.current.clear(); setCanUndo(false); }, []);
+  const recordEdit = useCallback((group: string) => {
+    editHistory.current.record(editState.current, group); setCanUndo(true);
+  }, []);
+  const undoEdit = () => {
+    if (saving) return;
+    const previous = editHistory.current.undo();
+    if (!previous) return;
+    editState.current = previous;
+    setSettings(previous.settings); setTitle(previous.title); setDefaultMode(previous.defaultMode);
+    controllerRef.current?.updateSettings(previous.settings);
+    setCanUndo(editHistory.current.canUndo); setHasChanges(true);
+  };
   useEffect(() => {
-    if (creator) void listDrafts().then((drafts) => setSavedDrafts(drafts.filter((d) => d.poster.gallery)))
+    if (creator) void listDrafts().then(setSavedDrafts)
       .catch((error: Error) => setSaveMessage(error.message));
   }, [creator]);
   useEffect(() => () => { if (scanPicture) URL.revokeObjectURL(scanPicture); }, [scanPicture]);
@@ -121,7 +145,7 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const ctrl = createGalleryVfx(host, DEFAULT_VFX_SETTINGS, (nextHud) => {
+    const ctrl = createGalleryVfx(host, initialSettings, (nextHud) => {
       setHud(nextHud);
     });
     controllerRef.current = ctrl;
@@ -141,17 +165,21 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
   }, []);
 
   const handleChangeSettings = useCallback((next: Partial<VfxSettings>) => {
+    const prev = editState.current.settings;
+    if (Object.entries(next).every(([key, value]) => JSON.stringify(prev[key as keyof VfxSettings]) === JSON.stringify(value))) return;
+    recordEdit(`settings:${Object.keys(next).sort().join(',')}`);
+    const merged = { ...prev, ...next };
+    editState.current = { ...editState.current, settings: merged };
     setHasChanges(true);
-    setSettings((prev) => {
-      const merged = { ...prev, ...next };
-      controllerRef.current?.updateSettings(next);
-      return merged;
-    });
-  }, []);
+    setSettings(merged);
+    controllerRef.current?.updateSettings(next);
+  }, [recordEdit]);
 
   const removePlacement = useCallback((key: 'videoPlacements' | 'photoPlacements', index?: number) => {
+    clearHistory();
     setSettings((prev) => {
       const patch = { [key]: index === undefined ? [] : prev[key].filter((_, i) => i !== index) };
+      editState.current = { ...editState.current, settings: { ...prev, ...patch } };
       controllerRef.current?.updateSettings(patch);
       return { ...prev, ...patch };
     });
@@ -161,6 +189,10 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
     async (file: File) => {
       try {
         await controllerRef.current?.loadArtworkImage(file);
+        const image = await createImageBitmap(file);
+        targetSource.current = { blob: file, aspect: image.height / image.width }; image.close();
+        clearHistory();
+        setHasTarget(true);
         setHasChanges(true);
         showToast(`Loaded artwork: ${file.name}`);
       } catch (e) {
@@ -184,6 +216,7 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
         duration: 12,
       }));
       const next = [...videoClipsRef.current, ...created];
+      clearHistory();
       videoClipsRef.current = next;
       setVideoClips(next);
       setHasChanges(true);
@@ -226,6 +259,7 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
       }
       try {
         const created = await Promise.all(list.map(fileToPhotoFrame));
+        clearHistory();
         setHasChanges(true);
         setPhotoFrames((prev) => {
           const next = [...prev, ...created];
@@ -265,14 +299,6 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
     });
   }, []);
 
-  const handleCopyHex = useCallback(
-    (hex: string) => {
-      void navigator.clipboard?.writeText(hex).catch(() => {});
-      showToast(`Copied ${hex}`);
-    },
-    [showToast],
-  );
-
   const handleDrop = useCallback(
     async (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -302,6 +328,8 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
     if (!controller) throw new Error('The gallery is not ready. Please try again.');
     const nextSettings = ready.poster.gallery?.settings ?? DEFAULT_VFX_SETTINGS;
     controller.updateSettings(nextSettings); setSettings(nextSettings);
+    clearHistory();
+    editState.current = { settings: nextSettings, title: ready.poster.title, defaultMode: ready.poster.gallery?.defaultMode ?? 'camera' };
     await controller.setVideoClips(ready.clips);
     if (ready.poster.gallery?.mode === 'photos') controller.setPhotoFrames(ready.photos);
     await controller.loadArtworkFromUrl(ready.image);
@@ -312,10 +340,15 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
     experienceRef.current?.release(); experienceRef.current = ready;
     setVideoClips(ready.clips); setPhotoFrames(ready.photos);
     setTitle(ready.poster.title);
+    setHasTarget(true);
     setDefaultMode(ready.poster.gallery?.defaultMode ?? 'camera');
     if (creator) {
       const draft = await getDraft(ready.poster.id).catch(() => undefined);
       setSavedId(draft?.poster.gallery ? draft.id : undefined);
+      setProjectSelection(draft?.poster.gallery ? draft.id : '');
+      const response = await fetch(ready.image);
+      if (!response.ok) throw new Error('Could not retain the target image. Please reopen the project.');
+      targetSource.current = { blob: await response.blob(), aspect: ready.poster.aspect };
     }
     await view.choose(ready.poster.gallery?.defaultMode ?? 'camera');
     setHasChanges(false);
@@ -329,15 +362,18 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
     try {
       const mediaMode = controller.getMediaMode();
       if (mediaMode === 'demo') throw new Error('Add video clips or photo layers before finalizing. The demo reel is preview-only.');
+      if (!hasTarget) throw new Error('Upload your target image first. This is the picture viewers will scan.');
       await controller.warmUp();
       const draft = await finalizeGallery({
-        id: savedId, title, artwork: await controller.exportArtwork(), settings: { ...settings },
+        id: savedId, title, artwork: targetSource.current?.blob ?? await controller.exportArtwork(),
+        aspect: targetSource.current?.aspect, settings: { ...settings },
         defaultMode, mode: mediaMode,
         clips: [...videoClipsRef.current], photos: [...photoFramesRef.current],
       }, (p) => setSaveMessage(`Preparing scan picture… ${Math.round(p)}%`));
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
+      setProjectSelection(draft.id);
       setSavedDrafts((prev) => [...prev.filter((d) => d.id !== draft.id), draft]);
-      setHasChanges(false); setSaveMessage('Finalized on this device. Export from Creator to publish on other devices.');
+      setHasChanges(false); setSaveMessage('Finalized on this device. Download a content pack to publish on other devices.');
     } catch (error) { setSaveMessage(error instanceof Error ? error.message : 'Could not save. Try again.'); }
     finally { setSaving(false); }
   };
@@ -349,20 +385,47 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
     try {
       const draft = await getDraft(id);
       if (!draft) throw new Error('This experience is no longer saved.');
+      if (!draft.poster.gallery) throw new Error('This is an older studio project. Create a new gallery project with its original image and video, or delete it below.');
       pack = draftsToManifest([draft]);
       if (!pack) throw new Error('This experience has missing media. Open Creator to fix it.');
       ready = await prepareGalleryExperience(pack.manifest.posters[0]!, AbortSignal.timeout(90000));
       await handleExperience(ready); ready = null;
+      targetSource.current = { blob: draft.files[draft.poster.image]!, aspect: draft.poster.aspect };
       setSaveMessage('Loaded finalized experience. Edit and finalize again to update it.');
       setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
     } catch (error) { ready?.release(); setSaveMessage(error instanceof Error ? error.message : 'Could not load.'); }
     finally { pack?.release(); setSaving(false); }
   };
   const openScanner = () => { if (!saving) { view.stop(); setScanning(true); } };
+  const removeProject = async () => {
+    if (!projectSelection || saving) return;
+    const draft = savedDrafts.find((d) => d.id === projectSelection);
+    if (!draft || !window.confirm(`Delete "${draft.poster.title}" and its media from this browser? This cannot be undone. Published copies are not removed.`)) return;
+    setSaving(true);
+    try {
+      await deleteDraft(draft.id);
+      setSavedDrafts((prev) => prev.filter((d) => d.id !== draft.id));
+      setProjectSelection('');
+      if (savedId === draft.id) { onNew?.(); return; }
+      setSaveMessage('Project deleted from this browser.');
+    } catch (error) { setSaveMessage(error instanceof Error ? error.message : 'Could not delete project.'); }
+    finally { setSaving(false); }
+  };
+  const exportProjects = async () => {
+    setSaving(true);
+    try {
+      const blob = await buildContentPack(await listDrafts());
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a'); link.href = url; link.download = 'arx-content-pack.zip'; link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setSaveMessage('Content pack downloaded. Publishing to the live website is a separate step.');
+    } catch (error) { setSaveMessage(error instanceof Error ? error.message : 'Could not export projects.'); }
+    finally { setSaving(false); }
+  };
 
   return (
     <div
-      className="lpv-root"
+      className={`lpv-root${creator ? ' lpv-creator-workspace' : ''}`}
       data-experience-id={experienceRef.current?.poster.id}
       onDragOver={(e) => {
         e.preventDefault();
@@ -374,7 +437,8 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
       onDrop={handleDrop}
     >
       <video ref={view.videoRef} className="lpv-live-camera" hidden={view.mode !== 'camera'} muted playsInline aria-label="Live surroundings" />
-      <div ref={hostRef} className="lpv-canvas-host" style={!opened ? { visibility: 'hidden' } : undefined} />
+      <div ref={hostRef} className="lpv-canvas-host" style={!opened || (creator && !hasTarget) ? { visibility: 'hidden' } : undefined} />
+      {creator && !hasTarget && <div className="lpv-empty-stage"><span>ARX / CREATOR</span><h1>Start with your target image</h1><p>Upload the picture people will scan, then add the video it reveals.</p><p>Camera uses live surroundings. Hand uses the custom 3D room.</p></div>}
       {!scanning && opened && <GalleryModeSwitch mode={view.mode} busy={view.busy} notice={view.notice}
         onChange={(mode) => { setPreviewRevision((p) => p + 1); void view.choose(mode); }} />}
 
@@ -403,7 +467,6 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
       {opened && <TimelineHud
         creator={creator}
         hud={hud}
-        onCopyHex={handleCopyHex}
         onTogglePlay={() => controllerRef.current?.setPlaying(!(hud.playing && !hud.holding))}
         onSeek={(p) => controllerRef.current?.seek(p)}
         onReturnPaint={() => controllerRef.current?.triggerReturnPaint()}
@@ -414,6 +477,8 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
 
       {creator && <VfxDirectorPanel
         busy={saving}
+        canUndo={canUndo}
+        onUndo={undoEdit}
         previewRevision={previewRevision}
         onViewMessage={() => {
           handleChangeSettings({ cinematicCamera: false });
@@ -431,7 +496,6 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
         onAddPhotos={handleAddPhotos}
         onRemovePhoto={handleRemovePhoto}
         onClearPhotos={handleClearPhotos}
-        onUseDemoReel={() => { setHasChanges(true); controllerRef.current?.useDemoReel(); }}
         onSelectMediaMode={(mode) => {
           if (mode === hud.mediaMode) return;
           setHasChanges(true);
@@ -440,16 +504,22 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
             showToast(error instanceof Error ? error.message : 'Could not preview videos.');
           });
         }}
-        onReturnPaint={() => controllerRef.current?.triggerReturnPaint()}
-        onExtractPaint={() => controllerRef.current?.triggerExtractPaint()}
-        onOpenScanner={openScanner}
       >
         <section className="lpv-sec lpv-finalize" aria-label="Finalize experience">
-          <h4>Your experience</h4>
+          <h4>3 · Save & projects</h4>
+          <button type="button" className="lpv-btn-wide" disabled={saving} onClick={() => {
+            if ((!hasTarget && !videoClips.length && !photoFrames.length) || window.confirm('Start a new project? Unfinalized changes will be lost. Saved projects stay in this browser.')) onNew?.();
+          }}>New project</button>
           <label>Title<input aria-label="Experience title" value={title} maxLength={120} disabled={saving}
-            onChange={(event) => { setTitle(event.target.value); markChanged(); }} /></label>
+            onChange={(event) => {
+              recordEdit('title'); editState.current = { ...editState.current, title: event.target.value };
+              setTitle(event.target.value); setHasChanges(true);
+            }} /></label>
           <label>Start viewers in<select aria-label="Default view mode" value={defaultMode} disabled={saving}
-            onChange={(event) => { setDefaultMode(event.target.value as GalleryViewMode); markChanged(); }}>
+            onChange={(event) => {
+              recordEdit('defaultMode'); const mode = event.target.value as GalleryViewMode;
+              editState.current = { ...editState.current, defaultMode: mode }; setDefaultMode(mode); setHasChanges(true);
+            }}>
             <option value="camera">Camera · real surroundings</option><option value="hand">Hand · 3D room</option>
           </select></label>
           <button type="button" className="lpv-btn-wide primary" disabled={saving} onClick={() => { void finalize(); }}>
@@ -457,12 +527,17 @@ function Gallery({ creator, initialFile, onHome }: { creator: boolean; initialFi
           </button>
           <small role="status">{hasChanges ? 'Unfinalized changes. ' : ''}{saveMessage}</small>
           {scanPicture && <a className="lpv-editor-link" href={scanPicture} target="_blank" rel="noreferrer">Open finalized scan picture</a>}
-          {!!savedDrafts.length && <label>Reopen saved gallery<select aria-label="Reopen saved gallery" value="" disabled={saving}
-            onChange={(event) => { void loadSaved(event.target.value); }}>
+          {!!savedDrafts.length && <label>Saved projects<select aria-label="Reopen saved gallery" value={projectSelection} disabled={saving}
+            onChange={(event) => { setProjectSelection(event.target.value); void loadSaved(event.target.value); }}>
             <option value="">Choose an experience</option>
             {savedDrafts.map((draft) => <option key={draft.id} value={draft.id}>{draft.poster.title}</option>)}
           </select></label>}
-          <small>Add a main video; photo layers are optional. Save here, then scan the finalized picture in Viewer. To publish on other devices, download the content pack in Creator and deploy it. The viewer can switch modes.</small>
+          <button type="button" className="lpv-btn-wide lpv-delete-project" disabled={saving || !projectSelection} onClick={() => { void removeProject(); }}>Delete project</button>
+          <small>{projectSelection ? 'Deletes the selected saved project from this browser only. Confirmation required; deletion cannot be undone.' : 'Choose a saved project above to delete it. Finalize a new project to save it first.'}</small>
+          <button type="button" className="lpv-btn-wide" disabled={saving || !savedDrafts.length} onClick={() => { void exportProjects(); }}>Download content pack</button>
+          <button type="button" className="lpv-btn-wide" disabled={saving} onClick={openScanner}>Test saved picture</button>
+          <small>Finalize saves in this browser. Download and deploy a content pack to publish. Camera uses live surroundings; Hand uses the simulated room.</small>
+          <small>Undo restores settings and text, not media changes or deleted projects.</small>
         </section>
       </VfxDirectorPanel>}
     </div>

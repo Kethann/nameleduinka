@@ -40,6 +40,9 @@ export function createCanvasShaderMaterial(
     uniforms: {
       uLinen: { value: linenTex },
       uArt: { value: artTex },
+      uTargetVideo: { value: artTex },
+      uHasTargetVideo: { value: 0 },
+      uTargetVideoAspect: { value: 1 },
       uLayerMap: { value: layerTex },
       uLayerPresence: { value: new THREE.Vector4(1, 1, 1, 1) },
       uExtractAmount: { value: 0.65 },
@@ -58,6 +61,9 @@ export function createCanvasShaderMaterial(
     fragmentShader: /* glsl */ `
       uniform sampler2D uLinen;
       uniform sampler2D uArt;
+      uniform sampler2D uTargetVideo;
+      uniform float uHasTargetVideo;
+      uniform float uTargetVideoAspect;
       uniform sampler2D uLayerMap;
       uniform vec4 uLayerPresence;
       uniform float uExtractAmount;
@@ -86,12 +92,17 @@ export function createCanvasShaderMaterial(
         float softMask = smoothstep(0.08, 0.92, clamp(presence + (organicEdge - 0.5) * 0.26 * (1.0 - allPresent), 0.0, 1.0));
         float effectiveMask = mix(1.0 - uExtractAmount * (1.0 - softMask), 1.0, allPresent);
         effectiveMask = mix(effectiveMask, 1.0, allPresent);
+        effectiveMask = mix(effectiveMask, softMask, uHasTargetVideo);
 
         // Wet-to-satin drying sheen during 0.90 -> 0.98
         float sheenBand = smoothstep(0.15, 0.85, sin(vUv.x * 4.2 + vUv.y * 2.4 - uTime * 1.4) * 0.5 + 0.5);
         vec3 artWithSheen = art + vec3(0.09, 0.085, 0.075) * uDrySheen * sheenBand * effectiveMask;
 
-        vec3 col = mix(linen, artWithSheen, effectiveMask);
+        vec2 videoUv = (vUv - 0.5) * vec2(max(1.0, 0.8 / uTargetVideoAspect), max(1.0, uTargetVideoAspect / 0.8)) + 0.5;
+        float insideVideo = step(0.0, videoUv.x) * step(videoUv.x, 1.0) * step(0.0, videoUv.y) * step(videoUv.y, 1.0);
+        vec3 encodedVideo = texture2D(uTargetVideo, clamp(videoUv, 0.0, 1.0)).rgb * insideVideo;
+        vec3 linearVideo = mix(encodedVideo / 12.92, pow((encodedVideo + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), encodedVideo));
+        vec3 col = mix(mix(linen, linearVideo, uHasTargetVideo), artWithSheen, effectiveMask);
 
         // Optional 4-layer semantic inspection overlay
         if (uInspectLayers > 0.5) {
@@ -106,7 +117,7 @@ export function createCanvasShaderMaterial(
         // Subtle gallery vignette & cinema dimming
         vec2 centered = vUv - 0.5;
         float vig = 1.0 - dot(centered, centered) * 0.14;
-        col *= vig * mix(0.26, 1.0, uRoomDim);
+        col *= vig * mix(mix(0.26, 1.0, uRoomDim), 1.0, uHasTargetVideo * (1.0 - effectiveMask));
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>

@@ -17,7 +17,12 @@ try {
     assert(await page.evaluate(() => {
       const main = document.querySelector('.lpv-start').getBoundingClientRect();
       const card = document.querySelector('.lpv-start-content').getBoundingClientRect();
-      return document.documentElement.scrollWidth <= innerWidth && card.top >= 0 && card.bottom <= main.bottom;
+      const scan = document.querySelector('.lpv-start-actions button');
+      const upload = document.querySelector('.lpv-start-upload');
+      const a = scan.getBoundingClientRect(); const b = upload.getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && card.top >= 0 && card.bottom <= main.bottom
+        && scan.scrollWidth <= scan.clientWidth && a.right < b.left && a.top === b.top
+        && b.width >= 44 && b.height >= 44 && a.width > b.width;
     }));
     await page.screenshot({ path: `.e2e/welcome-dark-${name}.png`, fullPage: true });
   }

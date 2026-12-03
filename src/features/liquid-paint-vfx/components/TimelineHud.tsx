@@ -1,16 +1,8 @@
 import type { VfxHudState } from '../types';
 
-const LAYER_NAMES = [
-  '0 · Background Wash',
-  '1 · Base Form / Skin',
-  '2 · Hair & Shadows',
-  '3 · Eyes & Details',
-];
-
 interface TimelineHudProps {
   creator: boolean;
   hud: VfxHudState;
-  onCopyHex: (hex: string) => void;
   onTogglePlay: () => void;
   onSeek: (progress: number) => void;
   onReturnPaint: () => void;
@@ -22,7 +14,6 @@ interface TimelineHudProps {
 export function TimelineHud({
   creator,
   hud,
-  onCopyHex,
   onTogglePlay,
   onSeek,
   onReturnPaint,
@@ -50,54 +41,6 @@ export function TimelineHud({
 
   return (
     <>
-      {/* Top-Left HUD: 4-Layer Paint Pipeline + Phase Badge + 6-Swatch Extracted Palette */}
-      <aside className="lpv-hud-tl" aria-label="Paint Pipeline Status">
-        <div className="lpv-hud-header">
-          <span className="lpv-brand">LIQUID PAINT SNAP</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button type="button" className="lpv-chip" onClick={onOpenScanner}>
-              Scan / Upload
-            </button>
-            <span className={`lpv-phase-badge ${hud.holding ? 'holding' : ''}`}>{hud.phaseLabel}</span>
-          </div>
-        </div>
-
-        <div className="lpv-layers">
-          {LAYER_NAMES.map((name, i) => {
-            const val = Math.round((hud.layerPresence[i] ?? 1) * 100);
-            return (
-              <div key={name} className="lpv-layer-row">
-                <div className="lpv-layer-meta">
-                  <span>{name}</span>
-                  <span>{val}%</span>
-                </div>
-                <div className="lpv-layer-track">
-                  <div className="lpv-layer-fill" style={{ width: `${val}%` }} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="lpv-palette-block">
-          <div className="lpv-palette-label">Extracted Picture Palette</div>
-          <div className="lpv-swatches">
-            {hud.palette.map((sw, idx) => (
-              <button
-                key={`${sw.hex}-${idx}`}
-                type="button"
-                className="lpv-swatch"
-                style={{ backgroundColor: sw.hex }}
-                title={`Copy ${sw.hex}`}
-                onClick={() => onCopyHex(sw.hex)}
-              >
-                <span className="sr-only">Copy {sw.hex}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      </aside>
-
       {/* Bottom Playback Bar */}
       <div className="lpv-playback-bar" role="region" aria-label="Timeline Playback">
         <button

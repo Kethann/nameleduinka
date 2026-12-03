@@ -9,6 +9,7 @@ export interface GallerySnapshot {
   id?: string;
   title: string;
   artwork: Blob;
+  aspect?: number;
   settings: GallerySettings;
   defaultMode: GalleryViewMode;
   mode: 'video' | 'photos';
@@ -24,7 +25,11 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   if (snapshot.id && !existing?.poster.gallery) throw new Error('The saved gallery is missing. Save a new experience instead.');
   if (!existing && (await listDrafts()).length >= 5) throw new Error('Five drafts are already saved. Remove one in Creator first.');
   const id = existing?.id ?? `gallery-${crypto.randomUUID()}`;
-  const files: Record<string, Blob> = { [`${id}/picture.png`]: snapshot.artwork };
+  if (!snapshot.artwork.size || snapshot.artwork.size > 24 * 1024 * 1024) throw new Error('Choose a target image smaller than 24 MB.');
+  const imageExtension = ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif',
+    'image/gif': 'gif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg' } as Record<string, string>)[snapshot.artwork.type] ?? 'png';
+  const imagePath = `${id}/picture.${imageExtension}`;
+  const files: Record<string, Blob> = { [imagePath]: snapshot.artwork };
   const copy = async (media: Media[], kind: string) => {
     const result: { src: string; name: string }[] = [];
     for (const [index, item] of media.entries()) {
@@ -47,7 +52,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   const clips = await copy(snapshot.clips, 'clip');
   const photos = await copy(snapshot.photos, 'photo');
   const poster = posterSchema.parse({
-    id, title: snapshot.title.trim(), image: `${id}/picture.png`, aspect: 1.25,
+    id, title: snapshot.title.trim(), image: imagePath, aspect: snapshot.aspect ?? 1.25,
     video: { src: clips[0]!.src },
     gallery: { settings: snapshot.settings, defaultMode: snapshot.defaultMode, mode: snapshot.mode, clips, photos },
   });

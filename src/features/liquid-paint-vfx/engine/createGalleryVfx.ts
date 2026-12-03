@@ -754,6 +754,12 @@ export function createGalleryVfx(
   };
 
   let lastTime = performance.now();
+  const onVisibilityChange = () => {
+    lastTime = performance.now();
+    mediaQueue.setSuspended(document.hidden);
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  onVisibilityChange();
   let elapsed = 0;
   let rafId = 0;
   let hudTimer = 0;
@@ -775,6 +781,7 @@ export function createGalleryVfx(
 
   const animate = (now: number) => {
     rafId = requestAnimationFrame(animate);
+    if (document.hidden) { lastTime = now; return; }
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsed += dt;
@@ -797,7 +804,10 @@ export function createGalleryVfx(
       }
     }
 
-    const layerPresence = computeLayerPresence(progress);
+    const revealPresence = 1 - THREE.MathUtils.smoothstep(progress, 0.02, 0.22);
+    const layerPresence: [number, number, number, number] = settings.targetVideo && progress <= 0.56
+      ? [revealPresence, revealPresence, revealPresence, revealPresence]
+      : computeLayerPresence(progress);
     const drySheen = progress >= 0.90 && progress <= 0.98 ? Math.sin(((progress - 0.90) / 0.08) * Math.PI) : 0.0;
 
     // Queue visibility starts right in front camera smoke (0.04) and sweeps back into frame by 0.80
@@ -835,8 +845,15 @@ export function createGalleryVfx(
     // Update Canvas Shader
     canvasShaderMat.uniforms.uLayerPresence!.value.set(...layerPresence);
     canvasShaderMat.uniforms.uExtractAmount!.value = settings.extractAmount;
+    const targetTexture = settings.targetVideo ? mediaQueue.getTargetVideoTexture() : null;
+    container.dataset.targetVideoActive = String(!!targetTexture);
+    canvasShaderMat.uniforms.uTargetVideo!.value = targetTexture ?? analyzed.artTexture;
+    canvasShaderMat.uniforms.uHasTargetVideo!.value = targetTexture ? 1 : 0;
+    const targetVideo = targetTexture?.image as HTMLVideoElement | undefined;
+    canvasShaderMat.uniforms.uTargetVideoAspect!.value = targetVideo?.videoHeight ? targetVideo.videoWidth / targetVideo.videoHeight : 1;
     canvasShaderMat.uniforms.uDrySheen!.value = drySheen;
-    canvasShaderMat.uniforms.uInspectLayers!.value = settings.inspectLayers ? 1.0 : 0.0;
+    // Old packs may retain this debug flag; never show a diagnostic map in an experience.
+    canvasShaderMat.uniforms.uInspectLayers!.value = 0.0;
     canvasShaderMat.uniforms.uRoomDim!.value = roomDimFactor;
     canvasShaderMat.uniforms.uTime!.value = elapsed;
 
@@ -855,7 +872,7 @@ export function createGalleryVfx(
       (1 - layerPresence[3]) * settings.roomSpread,
     );
     smokeMat.uniforms.uTime!.value = elapsed;
-    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity;
+    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (settings.targetVideo ? 1 - queueVis * 0.88 : 1);
     smokeMat.uniforms.uSmokeSize!.value = settings.smokeSize;
     smokeMat.uniforms.uSmokeSpread!.value = settings.roomSpread;
     smokeMat.uniforms.uSweepBack!.value = sweepBack;
@@ -888,7 +905,7 @@ export function createGalleryVfx(
     splatterMat.uniforms.uRoomDim!.value = roomDimFactor;
 
     // Update Marvel-Intro Video/Photo Depth Queue
-    mediaQueue.update(dt, elapsed, queueVis);
+    mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing);
 
     // Camera presets & Cinematic Auto-Camera
     if (camTargetPos && camTargetLook) {
@@ -912,7 +929,7 @@ export function createGalleryVfx(
     renderer.render(scene, camera);
 
     hudTimer += dt;
-    if (hudTimer >= 0.05) {
+    if (hudTimer >= 0.1) {
       hudTimer = 0;
       const phase = getPhaseInfo(progress);
       onHudUpdate({
@@ -1024,7 +1041,7 @@ export function createGalleryVfx(
         el.onerror = () => reject(new Error('Failed to load matched DB artwork'));
         el.src = url;
       });
-      drawImageCoverFit(artCanvas, img);
+      drawImageCoverFit(artCanvas, img, settings.targetVideo);
       analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
       mediaQueue.setPalette(analyzed.palette);
       syncLayerColors();
@@ -1042,7 +1059,7 @@ export function createGalleryVfx(
           el.onerror = () => reject(new Error('Failed to decode artwork image'));
           el.src = url;
         });
-        drawImageCoverFit(artCanvas, img);
+        drawImageCoverFit(artCanvas, img, settings.targetVideo);
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
@@ -1075,6 +1092,7 @@ export function createGalleryVfx(
     },
 
     setPlaying(p: boolean) {
+      mediaQueue.setPlaying(p);
       playing = p;
       if (p && progress >= 0.99) {
         progress = 0;
@@ -1109,6 +1127,7 @@ export function createGalleryVfx(
 
     dispose() {
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('resize', onResize);
       resizeObserver?.disconnect();
       controls.removeEventListener('start', onControlsStart);

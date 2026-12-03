@@ -14,6 +14,15 @@ try {
   ] });
   const page = await browser.newPage();
   const errors = [];
+  await page.evaluateOnNewDocument(() => {
+    window.testVideos = [];
+    const create = document.createElement;
+    document.createElement = function (...args) {
+      const element = create.apply(this, args);
+      if (args[0] === 'video') window.testVideos.push(element);
+      return element;
+    };
+  });
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   await page.setViewport({ width: 390, height: 844 });
@@ -30,6 +39,17 @@ try {
     }); } finally { db.close(); }
   });
   await page.waitForSelector('.lpv-finalize');
+  assert(await page.$eval('[aria-label="Undo edit"]', (el) => el.disabled));
+  await page.select('[aria-label="Default view mode"]', 'hand');
+  assert.equal(await page.$eval('[aria-label="Undo edit"]', (el) => el.disabled), false);
+  await page.click('[aria-label="Undo edit"]');
+  assert.equal(await page.$eval('[aria-label="Default view mode"]', (el) => el.value), 'camera');
+  await page.$eval('[aria-label="Experience title"]', (el) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'Temporary title');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.click('[aria-label="Undo edit"]');
+  assert.equal(await page.$eval('[aria-label="Experience title"]', (el) => el.value), 'My gallery');
   await click('Finalize experience');
   await page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('preview-only'));
   assert.equal((await readDrafts()).length, 0);
@@ -37,6 +57,41 @@ try {
   await page.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Loaded artwork'));
   await input('Upload video clips', 'public/content/ember-night/video.mp4');
   await page.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Added 1 video'));
+  await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.targetVideoActive === 'true');
+  await page.waitForFunction(() => window.testVideos.filter((video) => video.getAttribute('src')).length === 1 &&
+    !window.testVideos.find((video) => video.getAttribute('src')).paused);
+  await page.evaluate(() => {
+    window.mainClip = window.testVideos.find((video) => video.getAttribute('src'));
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => !!window.testHidden });
+    window.testHidden = true; document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert(await page.evaluate(() => window.mainClip.paused));
+  const hiddenProgress = await page.$eval('[aria-label="Timeline scrubber"]', (el) => el.value);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await page.$eval('[aria-label="Timeline scrubber"]', (el) => el.value), hiddenProgress);
+  await page.evaluate(() => { window.testHidden = false; document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForFunction(() => !window.mainClip.paused);
+  await page.setOfflineMode(true);
+  const videoTime = await page.evaluate(() => window.mainClip.currentTime);
+  await page.waitForFunction((time) => window.mainClip.currentTime > time + 0.2, {}, videoTime);
+  await page.setOfflineMode(false);
+  assert(await page.evaluate(() => window.mainClip === window.testVideos.find((video) => video.getAttribute('src'))));
+  console.log('PASS: one decoder for one clip, offline blob playback, hidden-tab pause and retained video resume');
+  await page.click('[aria-label="Pause timeline"]');
+  await page.$eval('[aria-label="Timeline scrubber"]', (el) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '500');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.waitForFunction(() => {
+    const director = document.querySelector('.lpv-director').getBoundingClientRect();
+    const stage = document.querySelector('.lpv-canvas-host').getBoundingClientRect();
+    return stage.left >= director.right && stage.right <= innerWidth;
+  });
+  await page.screenshot({ path: '.e2e/creator-target-video-desktop.png' });
+  await page.setViewport({ width: 390, height: 844 });
+  await page.screenshot({ path: '.e2e/creator-target-video-phone.png' });
+  await page.click('[aria-label="Play timeline"]');
   await input('Upload photo layers', 'public/demo/photo/picture.jpg');
   await page.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Added 1 photo'));
   await click('Preview videos');
@@ -52,7 +107,17 @@ try {
   }, label, value);
   await page.select('#gallery-layer', 'artwork');
   await setSlider('Layer size', 0.95);
+  await page.click('[aria-label="Undo edit"]');
+  assert.equal(await page.$eval('input[aria-label="Layer size"]', (el) => Number(el.value)), 1);
+  assert.equal(await page.$eval('[aria-label="Undo edit"]', (el) => el.disabled), true, 'Media uploads reset earlier edit history');
+  await setSlider('Layer size', 0.95);
+  console.log('PASS: creator Undo restores default mode, title and layer size; uploads reset history safely');
   await page.select('#gallery-layer', 'video:0');
+  assert.equal(await page.$('input[aria-label="Layer left / right"]'), null, 'On-frame video must not show ineffective floating transforms');
+  await click('Edit target frame');
+  assert.equal(await page.$eval('#gallery-layer', (el) => el.value), 'artwork');
+  await page.select('#gallery-layer', 'video:0');
+  await page.click('input[aria-label="Reveal main video inside target frame"]');
   const typeValue = async (label, text, key = 'Enter') => {
     const field = await page.$(`input[aria-label="${label} value"]`);
     await field.click({ clickCount: 3 });
@@ -69,6 +134,7 @@ try {
   assert.equal(await page.$eval('input[aria-label="Layer left / right"]', (el) => el.value), '0');
   await setSlider('Layer left / right', 0.4);
   await setSlider('Layer rotation', 15);
+  await page.click('input[aria-label="Reveal main video inside target frame"]');
   await page.select('#gallery-layer', 'photo:0');
   await setSlider('Layer up / down', 0.25);
   await setSlider('Layer size', 0.8);
@@ -78,6 +144,9 @@ try {
   assert.equal(await page.$eval('input[aria-label="Layer size"]', (el) => el.value), '0.8');
   await setSlider('Layer width', 1.2);
   await setSlider('Smoke left / right', -0.3);
+  await page.$eval('.lpv-advanced summary', (el) => el.click());
+  await setSlider('Floating media size', 1.12);
+  await page.$eval('.lpv-advanced summary', (el) => el.click());
   await page.evaluate(() => [...document.querySelectorAll('.lpv-check')].find((el) => el.textContent === 'Show smoke').querySelector('input').click());
   await page.$eval('[aria-label="Experience title"]', (el) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'A finalized memory');
@@ -91,12 +160,14 @@ try {
   await click('Finalize experience'); await saved();
   const first = (await readDrafts())[0];
   assert.equal(first.poster.title, 'A finalized memory');
+  assert.equal(first.poster.gallery.settings.targetVideo, true);
   assert(first.target > 0); assert.equal(first.poster.gallery.settings.wallMessage, 'Every moment matters');
   assert.equal(first.poster.gallery.mode, 'photos'); assert.equal(first.poster.gallery.defaultMode, 'hand');
   assert.equal(first.files.length, 3);
   assert.equal(first.poster.gallery.settings.smokeEnabled, false);
   assert.equal(first.poster.gallery.settings.artworkPlacement.scale, 0.95);
   assert.equal(first.poster.gallery.settings.smokeX, -0.3);
+  assert.equal(first.poster.gallery.settings.frameScale, 1.12);
   assert.equal(first.poster.gallery.settings.videoPlacements[0].x, 0.4);
   assert.equal(first.poster.gallery.settings.videoPlacements[0].rotation, 15);
   assert.equal(first.poster.gallery.settings.photoPlacements[0].y, 0.25);
@@ -223,5 +294,22 @@ try {
   await page.waitForFunction(() => window.newestFeed.getTracks().every((track) => track.readyState === 'ended'));
   console.log('PASS: a late camera permission result cannot replace a newer feed; leaving stops the live stream');
   console.log('PASS: viewer scans the finalized draft, opens its saved media, supports phone/landscape modes and camera-denied fallback');
+  await page.goto(server.resolvedUrls.local[0] + 'creator', { waitUntil: 'networkidle0' });
+  await page.waitForSelector('.lpv-empty-stage');
+  assert.equal(await page.$('.editor'), null, 'Creator opens the VFX workspace, not the older studio');
+  await page.select('[aria-label="Reopen saved gallery"]', (await readDrafts())[0].id);
+  await page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('Loaded finalized experience'));
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await click('Delete project');
+  assert.equal((await readDrafts()).length, 1, 'Cancel must preserve project and media');
+  page.once('dialog', (dialog) => dialog.accept());
+  await click('Delete project');
+  await page.waitForFunction(() => !!document.querySelector('.lpv-empty-stage'));
+  assert.equal((await readDrafts()).length, 0, 'Confirmed deletion removes the IndexedDB project and media');
+  await page.setViewport({ width: 390, height: 844 });
+  await page.screenshot({ path: '.e2e/creator-empty-phone.png' });
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.screenshot({ path: '.e2e/creator-empty-desktop.png' });
+  console.log('PASS: unified creator routes, empty target-first start and confirmed project deletion with cancellation');
   assert.deepEqual(errors, []);
 } finally { await browser?.close(); await server.httpServer.close(); }

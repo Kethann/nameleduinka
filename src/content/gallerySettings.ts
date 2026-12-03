@@ -10,6 +10,7 @@ export type MediaPlacement = z.infer<typeof mediaPlacementSchema>;
 export const DEFAULT_MEDIA_PLACEMENT: MediaPlacement = mediaPlacementSchema.parse({});
 /** Shared, serializable creator/viewer contract. No DOM or renderer state. */
 export const gallerySettingsSchema = z.object({
+  targetVideo: z.boolean().default(false),
   artworkPlacement: mediaPlacementSchema.default(DEFAULT_MEDIA_PLACEMENT),
   videoPlacements: z.array(mediaPlacementSchema).max(4).default([]),
   photoPlacements: z.array(mediaPlacementSchema).max(12).default([]),

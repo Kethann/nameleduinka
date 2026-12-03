@@ -279,11 +279,18 @@ export function drawProceduralArtwork(canvas: HTMLCanvasElement, preset: Artwork
 }
 
 /** Cover-fit an uploaded HTMLImageElement onto the 512x640 artwork canvas. */
-export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageElement): void {
+export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageElement, contain = false): void {
   canvas.width = ART_WIDTH;
   canvas.height = ART_HEIGHT;
   const ctx = canvas.getContext('2d')!;
   const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  if (contain) {
+    const scale = Math.min(ART_WIDTH / img.naturalWidth, ART_HEIGHT / img.naturalHeight);
+    const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
+    ctx.fillStyle = '#17141b'; ctx.fillRect(0, 0, ART_WIDTH, ART_HEIGHT);
+    ctx.drawImage(img, (ART_WIDTH - width) / 2, (ART_HEIGHT - height) / 2, width, height);
+    return;
+  }
   const targetRatio = ART_WIDTH / ART_HEIGHT;
   let sx = 0;
   let sy = 0;

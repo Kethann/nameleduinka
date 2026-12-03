@@ -20,6 +20,16 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 describe('finalize gallery', () => {
+  it('preserves the original target bytes, image type, aspect and on-frame reveal setting', async () => {
+    const artwork = new Blob(['original-image-bytes'], { type: 'image/jpeg' });
+    const saved = await finalizeGallery({ ...snapshot(), artwork, aspect: 0.75,
+      settings: { ...DEFAULT_VFX_SETTINGS, targetVideo: true } }, vi.fn());
+    expect(saved.poster.image.endsWith('.jpg')).toBe(true);
+    expect(saved.files[saved.poster.image]).toBe(artwork);
+    expect(saved.poster.aspect).toBe(0.75);
+    expect(saved.poster.gallery!.settings.targetVideo).toBe(true);
+    expect(compileTarget).toHaveBeenCalledWith(artwork, expect.any(Function));
+  });
   it('saves a validated independent draft with every media file, settings and scan target', async () => {
     const saved = await finalizeGallery(snapshot(), vi.fn());
     expect(saved.poster.gallery!.settings.wallMessage).toBe('For you');

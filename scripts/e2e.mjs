@@ -252,7 +252,7 @@ try {
   // ---------------- creator ----------------
   await page.setViewport({ width: 1400, height: 1000 });
   await step('creator: new poster', async () => {
-    await page.goto(base + '#/editor', { waitUntil: 'networkidle0' });
+    await page.goto(base + '#/legacy-editor', { waitUntil: 'networkidle0' });
     await clickText('+ New poster');
     await page.waitForSelector('::-p-text(Upload picture)');
   });
@@ -635,7 +635,7 @@ try {
   // ---------------- gifts ----------------
   await page.setViewport({ width: 1400, height: 1000 });
   await step('gift: make a gift (video + message) and its unique card', async () => {
-    await page.goto(base + '#/editor', { waitUntil: 'networkidle0' });
+    await page.goto(base + '#/legacy-editor', { waitUntil: 'networkidle0' });
     await clickText('New gift');
     await page.waitForSelector('::-p-text(1. Your video)');
     await upload('Upload video', path.join(content, 'video.mp4'));
@@ -713,7 +713,7 @@ try {
 
   await step('photo demo: imports, reopens without duplication, and plays the ink reveal', async () => {
     await page.setViewport({ width: 1400, height: 1000 });
-    await page.goto(base + '#/editor', { waitUntil: 'networkidle0' });
+    await page.goto(base + '#/legacy-editor', { waitUntil: 'networkidle0' });
     await (await page.waitForSelector('[data-testid="photo-demo"]:not(:disabled)')).click();
     await page.waitForSelector('.photo-demo-guide', { timeout: 20000 });
     await page.waitForSelector('.status.ready');

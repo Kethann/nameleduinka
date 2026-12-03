@@ -144,23 +144,23 @@ URL options:
 | `npm run e2e` | Browser test (after `npm run build`). Uses your installed Chrome or Edge; `CHROME_PATH` picks another. |
 | `npm run check` | All of the above |
 | `npm run sample` | Regenerate the sample posters, videos, layers, icons and tracking file |
-| `npm run deploy` | Build and deploy to Cloudflare Pages (free) |
+| `npm run deploy` | Build and update the existing ARX Cloudflare Worker |
 | `npm run mcp` | Start the MCP server by hand (Claude Code starts it for you) |
 
-## Deploy for free (Cloudflare Pages)
+## Deploy ARX (Cloudflare Workers static assets)
 
-1. Create a free Cloudflare account.
+1. Use the owner's existing Cloudflare account. `wrangler.jsonc` explicitly targets the existing `arx` Worker in Kethan's account, not a new Pages project.
 2. Run `npx wrangler login` once. It opens your browser to sign in.
-3. Run `npm run deploy`. Your site goes live at `https://poster-ar.pages.dev`, or a similar address if that name is taken.
+3. Run `npm run deploy`. This updates `https://arx.kethanartzz.workers.dev`. Creator is at `/creator`; public visitors start at `/`.
 
-Alternatively, connect the Git repository in the Cloudflare dashboard with build command `npm run build` and output folder `dist`.
+The deploy command builds `dist` and uploads static assets only, retaining dashboard variables. It does not provision or modify R2, D1 or authentication. Confirm the account and Worker before deploying a fork. Browser-local drafts are not uploaded automatically: export the intended content pack first. Creator is unlisted, not access-controlled.
 
 Notes:
 
 - The free plan allows files up to 25 MiB each. The 15 MB video limit stays under that. The build stops with a clear message if any built file is too big, and it leaves out the unused 27 MB AI runtime file (the depth model's runtime loads from the free jsDelivr CDN instead).
 - `public/_headers` sets caching (a new manifest is always picked up) and camera/motion permissions.
 - The deployed site is HTTPS, so phones can use the camera.
-- The free AI assistant (Ollama) runs on the creator's own computer. To use it from the deployed site, start Ollama with `OLLAMA_ORIGINS=https://your-site.pages.dev`.
+- The free AI assistant (Ollama) runs on the creator's own computer. To use it from the deployed site, start Ollama with `OLLAMA_ORIGINS=https://arx.kethanartzz.workers.dev`.
 
 ## Publishing posters
 
