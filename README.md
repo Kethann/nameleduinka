@@ -155,6 +155,8 @@ URL options:
 
 The deploy command builds `dist` and uploads static assets only, retaining dashboard variables. It does not provision or modify R2, D1 or authentication. Confirm the account and Worker before deploying a fork. Browser-local drafts are not uploaded automatically: export the intended content pack first. Creator is unlisted, not access-controlled.
 
+After deployment, run `node scripts/deployment-smoke.mjs` to check live routes, exact build hashes, public image matching/readiness and creator Undo in an isolated Chrome profile. The test uses a fake camera and does not publish or delete projects. Creator rewrites intentionally point to `/`, not `/index.html`: the latter is canonicalized to `/` by Workers, which would lose the creator URL.
+
 Notes:
 
 - The free plan allows files up to 25 MiB each. The 15 MB video limit stays under that. The build stops with a clear message if any built file is too big, and it leaves out the unused 27 MB AI runtime file (the depth model's runtime loads from the free jsDelivr CDN instead).
