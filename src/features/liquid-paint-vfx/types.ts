@@ -1,3 +1,5 @@
+import type { GallerySettings } from '../../content/gallerySettings';
+import { DEFAULT_MEDIA_PLACEMENT } from '../../content/gallerySettings';
 export type ArtworkPreset = 'portrait' | 'crimson' | 'floral';
 export type WallStyle = 'plaster' | 'concrete' | 'dark-museum';
 export type PaintFinish = 'wet-acrylic' | 'oil-impasto' | 'gouache';
@@ -25,7 +27,7 @@ export interface PaletteSwatch {
   b: number;
 }
 
-export interface VfxSettings {
+export interface VfxSettings extends GallerySettings {
   wallMessage: string;
   messageSide: 'left' | 'right';
   messageInk: 'auto' | 'red' | 'blue';
@@ -54,6 +56,9 @@ export interface VfxSettings {
 }
 
 export const DEFAULT_VFX_SETTINGS: VfxSettings = {
+  artworkPlacement: { ...DEFAULT_MEDIA_PLACEMENT },
+  videoPlacements: [], photoPlacements: [],
+  smokeEnabled: true, smokeX: 0, smokeY: 0, smokeZ: 0,
   wallMessage: '',
   messageSide: 'left',
   messageInk: 'auto',

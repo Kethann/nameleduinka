@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DEFAULT_MEDIA_PLACEMENT, type MediaPlacement } from '../../../content/gallerySettings';
+import { placeMedia } from '../../../content/mediaPlacement';
 import type { MediaMode, PaletteSwatch, PhotoFrame, VideoClip } from '../types';
 import { createDepthMediaShaderMaterial } from './shaders';
 
@@ -74,6 +76,13 @@ export class MediaDepthQueue {
   private palette: PaletteSwatch[] = [];
   private unmuteVideo = false;
   private smokeBlend = 0.78;
+  private videoPlacements: MediaPlacement[] = [];
+  private photoPlacements: MediaPlacement[] = [];
+
+  setPlacements(videos: MediaPlacement[], photos: MediaPlacement[]): void {
+    this.videoPlacements = videos;
+    this.photoPlacements = photos;
+  }
   private frameScale = 1.0;
   private frameSpread = 1.0;
   private frameDepth = 1.0;
@@ -82,6 +91,8 @@ export class MediaDepthQueue {
   private sampleCtx: CanvasRenderingContext2D;
   private photoInfoCache = new Map<string, { color: THREE.Color; hasAlpha: boolean }>();
   private videoSampleTimer = 0;
+  private pendingLoads = new Set<() => void>();
+  private loadGeneration = 0;
 
   constructor(initialPalette: PaletteSwatch[]) {
     this.palette = initialPalette;
@@ -171,7 +182,16 @@ export class MediaDepthQueue {
     return this.mode;
   }
 
+  async warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+    const visible = this.slots.map((slot) => slot.mesh.visible);
+    this.slots.forEach((slot) => { slot.mesh.visible = true; });
+    try { await renderer.compileAsync(scene, camera); }
+    finally { this.slots.forEach((slot, i) => { slot.mesh.visible = visible[i]!; }); }
+  }
+
   private clearVideoElements(): void {
+    this.loadGeneration++;
+    for (const cancel of [...this.pendingLoads]) cancel();
     for (const s of this.slots) {
       if (s.videoEl) {
         s.videoEl.pause();
@@ -199,6 +219,7 @@ export class MediaDepthQueue {
 
   async setVideoClips(clips: VideoClip[]): Promise<void> {
     this.clearVideoElements();
+    const generation = this.loadGeneration;
     this.videoClips = clips;
     if (clips.length === 0) {
       this.mode = this.photoFrames.length > 0 ? 'photos' : 'demo';
@@ -210,7 +231,7 @@ export class MediaDepthQueue {
 
     const loadPromises = this.slots.map(
       (slot, i) =>
-        new Promise<void>((resolve) => {
+        new Promise<void>((resolve, reject) => {
           if (i >= activeSlots) {
             slot.progress = ((0.64 - i * 0.25) + 1.0) % 1.0;
             resolve();
@@ -228,14 +249,6 @@ export class MediaDepthQueue {
           const onLoaded = () => {
             const dur = Number.isFinite(video.duration) && video.duration > 0.5 ? video.duration : 12;
             this.videoDuration = dur;
-            if (clips.length === 1) {
-              const offset = (i * (dur / SLOT_COUNT)) % dur;
-              try {
-                video.currentTime = offset;
-              } catch {
-                /* ignore seek error */
-              }
-            }
             const tex = new THREE.VideoTexture(video);
             tex.colorSpace = THREE.SRGBColorSpace;
             tex.minFilter = THREE.LinearFilter;
@@ -249,13 +262,36 @@ export class MediaDepthQueue {
             resolve();
           };
 
-          video.addEventListener('loadedmetadata', onLoaded, { once: true });
-          video.addEventListener('error', () => resolve(), { once: true });
+          const cleanup = () => {
+            clearTimeout(timer);
+            video.removeEventListener('canplay', ready);
+            video.removeEventListener('error', failed);
+            video.removeEventListener('loadedmetadata', seek);
+            this.pendingLoads.delete(cancel);
+          };
+          const seek = () => {
+            if (clips.length === 1 && Number.isFinite(video.duration)) video.currentTime = (i * video.duration / SLOT_COUNT) % video.duration;
+          };
+          const ready = () => { cleanup(); onLoaded(); };
+          const cancel = () => {
+            cleanup(); video.pause(); video.removeAttribute('src'); video.load();
+            reject(new DOMException('Video loading cancelled', 'AbortError'));
+          };
+          const failed = () => {
+            cleanup(); video.pause(); video.removeAttribute('src'); video.load();
+            reject(new Error(`Could not decode video: ${clip.name}`));
+          };
+          const timer = setTimeout(failed, 30000);
+          this.pendingLoads.add(cancel);
+          video.addEventListener('loadedmetadata', seek, { once: true });
+          video.addEventListener('canplay', ready, { once: true });
+          video.addEventListener('error', failed, { once: true });
           video.load();
         }),
     );
 
-    await Promise.all(loadPromises);
+    try { await Promise.all(loadPromises); }
+    catch (error) { if (generation === this.loadGeneration) this.clearVideoElements(); throw error; }
     this.nextSegmentId = activeSlots;
     this.updateVideoAudio();
   }
@@ -294,6 +330,7 @@ export class MediaDepthQueue {
     let bestScore = -1;
     for (const s of this.slots) {
       if (!s.videoEl) continue;
+      if (this.videoPlacements[s.index % Math.max(1, this.videoClips.length)]?.visible === false) continue;
       const dist = Math.abs(s.progress - 0.65);
       const score = 1 - dist;
       if (score > bestScore) {
@@ -508,15 +545,20 @@ export class MediaDepthQueue {
       // Front-most emerging frame is hero-sized (2.35), shrinking smoothly as it moves backward into the frame (0.70)
       const scale = THREE.MathUtils.lerp(2.35, 0.70, Math.pow(slot.progress, 0.85)) * this.frameScale;
 
-      slot.mesh.position.set(swayX, swayY, z);
-      slot.mesh.rotation.set(0, -side * 0.08 * (1 - slot.progress), 0);
-      slot.mesh.scale.setScalar(scale);
+      const placement = (this.mode === 'photos'
+        ? this.photoPlacements[slot.segmentId % Math.max(1, this.photoFrames.length)]
+        : this.mode === 'video' ? this.videoPlacements[slot.index % Math.max(1, this.videoClips.length)] : undefined)
+        ?? DEFAULT_MEDIA_PLACEMENT;
+      const placed = placeMedia({ x: swayX, y: swayY, z, scale }, placement);
+      slot.mesh.position.set(placed.x, placed.y, placed.z);
+      slot.mesh.rotation.set(0, -side * 0.08 * (1 - slot.progress), placed.rotation);
+      slot.mesh.scale.set(placed.width, placed.height, placed.size);
       slot.mesh.renderOrder = 10 + Math.round((1 - slot.progress) * 100);
 
       const u = slot.mesh.material.uniforms;
       u.uTime!.value = elapsed;
       u.uProgress!.value = slot.progress;
-      u.uVisibility!.value = visibility;
+      u.uVisibility!.value = placement.visible ? visibility : 0;
       u.uSmokeBlend!.value = this.smokeBlend;
 
       if (this.mode === 'photos') {

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { pixelRatio } from '../../../lib/device';
+import type { GalleryViewMode } from '../../../content/gallerySettings';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   CameraPreset,
@@ -40,6 +42,9 @@ const CANVAS_W = 2.6;
 const CANVAS_H = 3.25;
 const CANVAS_CENTER_Y = 0.25;
 const CYCLE_DURATION = 24;
+
+// Preserve horizontal breathing room on phones instead of cropping the picture to the viewport.
+const viewFov = (aspect: number) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(44 / 2)) / Math.min(1, aspect)));
 
 const SMOKE_COUNT = 320;
 const WALL_SPLASH_COUNT = 24;
@@ -189,6 +194,10 @@ function createLinenTexture(): THREE.CanvasTexture {
 }
 
 export interface GalleryVfxController {
+  setViewMode: (mode: GalleryViewMode) => void;
+  exportArtwork: () => Promise<Blob>;
+  getMediaMode: () => VfxHudState['mediaMode'];
+  warmUp: () => Promise<void>;
   focusWallMessage: () => void;
   updateSettings: (next: Partial<VfxSettings>) => void;
   loadArtworkImage: (file: File) => Promise<void>;
@@ -213,8 +222,8 @@ export function createGalleryVfx(
   const settings: VfxSettings = { ...initialSettings };
 
   // 1. Renderer
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(pixelRatio());
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping =
@@ -230,8 +239,11 @@ export function createGalleryVfx(
   scene.environment = envTex;
 
   const wallPreset = WALL_PRESETS[settings.wallStyle];
-  scene.background = new THREE.Color(wallPreset.bg);
-  scene.fog = new THREE.Fog(wallPreset.bg, 7.0, 16.5);
+  let viewMode: GalleryViewMode = 'hand';
+  const background = new THREE.Color(wallPreset.bg);
+  const roomFog = new THREE.Fog(wallPreset.bg, 7.0, 16.5);
+  scene.background = background;
+  scene.fog = roomFog;
 
   const camera = new THREE.PerspectiveCamera(
     44,
@@ -239,12 +251,16 @@ export function createGalleryVfx(
     0.1,
     35,
   );
+  camera.fov = viewFov(camera.aspect);
+  camera.updateProjectionMatrix();
   const initCam = CAMERA_PRESETS[settings.cameraPreset];
   camera.position.set(...initCam.pos);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(...initCam.target);
   controls.enableDamping = true;
+  controls.rotateSpeed = 0.7;
+  controls.zoomSpeed = 0.8;
   controls.dampingFactor = 0.06;
   controls.minDistance = 1.6;
   controls.maxDistance = 7.4;
@@ -306,7 +322,7 @@ export function createGalleryVfx(
   backWall.receiveShadow = true;
   roomGroup.add(backWall);
   const wallMessage = new WallMessage(settings);
-  roomGroup.add(wallMessage.mesh);
+  scene.add(wallMessage.mesh);
 
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.depth, ROOM.height), wallMat);
   leftWall.position.set(-ROOM.width * 0.5, ROOM.floorY + ROOM.height * 0.5, ROOM.backZ + ROOM.depth * 0.5);
@@ -433,6 +449,12 @@ export function createGalleryVfx(
   const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(CANVAS_W, CANVAS_H), canvasShaderMat);
   canvasMesh.position.set(0, CANVAS_CENTER_Y, 0.002);
   scene.add(canvasMesh);
+  const artworkGroup = new THREE.Group();
+  artworkGroup.position.y = CANVAS_CENTER_Y;
+  frameGroup.position.y = 0;
+  canvasMesh.position.y = 0;
+  artworkGroup.add(frameGroup, canvasMesh);
+  scene.add(artworkGroup);
 
   // 4. Three Continuous 3D Paint Layers
   // Layer 1: 320 Volumetric Billowing Smoke Plumes (InstancedMesh)
@@ -653,7 +675,8 @@ export function createGalleryVfx(
 
   // 5. Marvel-Intro Sequential 3D Depth Queue
   const mediaQueue = new MediaDepthQueue(analyzed.palette);
-  mediaQueue.setSmokeBlend(settings.smokeBlend);
+  mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
+  mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements);
   mediaQueue.setFrameScale(settings.frameScale);
   mediaQueue.setFrameSpread(settings.frameSpread);
   mediaQueue.setFrameDepth(settings.frameDepth);
@@ -691,7 +714,7 @@ export function createGalleryVfx(
     const p = WALL_PRESETS[style];
     wallMat.color.setHex(p.color);
     wallMat.roughness = p.roughness;
-    (scene.background as THREE.Color).setHex(p.bg);
+    background.setHex(p.bg);
     if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(p.bg);
   };
 
@@ -734,16 +757,21 @@ export function createGalleryVfx(
   let elapsed = 0;
   let rafId = 0;
   let hudTimer = 0;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const onResize = () => {
     const w = container.clientWidth || window.innerWidth;
     const h = Math.max(1, container.clientHeight || window.innerHeight);
     camera.aspect = w / h;
+    camera.fov = viewFov(camera.aspect);
     camera.updateProjectionMatrix();
     if (messageFocused) focusWallMessage();
+    renderer.setPixelRatio(pixelRatio());
     renderer.setSize(w, h);
   };
   window.addEventListener('resize', onResize);
+  const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+  resizeObserver?.observe(container);
 
   const animate = (now: number) => {
     rafId = requestAnimationFrame(animate);
@@ -801,7 +829,7 @@ export function createGalleryVfx(
     spotLight.intensity = 2.4 * roomDimFactor;
 
     const bgColor = new THREE.Color(wp.bg).multiplyScalar(roomDimFactor);
-    (scene.background as THREE.Color).copy(bgColor);
+    background.copy(bgColor);
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(bgColor);
 
     // Update Canvas Shader
@@ -813,6 +841,13 @@ export function createGalleryVfx(
     canvasShaderMat.uniforms.uTime!.value = elapsed;
 
     // Update Smoke Plumes
+    const artworkPlacement = settings.artworkPlacement;
+    artworkGroup.position.set(artworkPlacement.x, CANVAS_CENTER_Y + artworkPlacement.y, artworkPlacement.z);
+    artworkGroup.rotation.z = THREE.MathUtils.degToRad(artworkPlacement.rotation);
+    artworkGroup.scale.set(artworkPlacement.scale * artworkPlacement.width, artworkPlacement.scale * artworkPlacement.height, artworkPlacement.scale);
+    artworkGroup.visible = artworkPlacement.visible;
+    smokeInst.visible = settings.smokeEnabled;
+    smokeInst.position.set(settings.smokeX, settings.smokeY, settings.smokeZ);
     const spreadVec = new THREE.Vector4(
       (1 - layerPresence[0]) * settings.roomSpread,
       (1 - layerPresence[1]) * settings.roomSpread,
@@ -863,7 +898,7 @@ export function createGalleryVfx(
         camTargetPos = null;
         camTargetLook = null;
       }
-    } else if (settings.cinematicCamera && !userDragging) {
+    } else if (viewMode === 'hand' && settings.cinematicCamera && !userDragging && !reducedMotion.matches) {
       const orbitT = elapsed * 0.22;
       const desiredX = Math.sin(orbitT) * 1.45;
       const desiredY = 0.28 + Math.sin(orbitT * 0.7) * 0.22;
@@ -898,12 +933,43 @@ export function createGalleryVfx(
   rafId = requestAnimationFrame(animate);
 
   return {
+    getMediaMode: () => mediaQueue.getMode(),
+    setViewMode(mode) {
+      viewMode = mode;
+      const hand = mode === 'hand';
+      roomGroup.visible = hand;
+      splashInst.visible = hand;
+      splatterPoints.visible = hand;
+      placard.visible = hand;
+      scene.background = hand ? background : null;
+      scene.fog = hand ? roomFog : null;
+      renderer.setClearAlpha(hand ? 1 : 0);
+      container.dataset.viewMode = mode;
+      container.dataset.roomVisible = String(hand);
+      // Start the live overlay front-on; touch drag remains available in both modes.
+      if (!hand) {
+        camTargetPos = null; camTargetLook = null;
+        camera.position.set(0, 0.25, 4.65); controls.target.set(0, 0.25, 0.35);
+        controls.update();
+      }
+    },
+    exportArtwork() {
+      return new Promise((resolve, reject) => artCanvas.toBlob((blob) => {
+        if (blob) resolve(blob); else reject(new Error('Could not prepare the scan picture.'));
+      }, 'image/png'));
+    },
+    async warmUp() {
+      await mediaQueue.warmUp(renderer, scene, camera);
+      renderer.render(scene, camera);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => { resolve(); }));
+    },
     focusWallMessage,
     updateSettings(next) {
       const prevPreset = settings.artworkPreset;
       const prevWall = settings.wallStyle;
       const prevRichness = settings.paletteRichness;
       Object.assign(settings, next);
+      if (next.videoPlacements || next.photoPlacements) mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements);
       if (messageFocused && next.messageSide) focusWallMessage();
       if (['wallMessage', 'messageSide', 'messageInk', 'messageSize', 'wallStyle'].some((key) => key in next)) {
         wallMessage.update(settings);
@@ -921,8 +987,8 @@ export function createGalleryVfx(
       if (next.paletteRichness !== undefined && next.paletteRichness !== prevRichness) {
         syncLayerColors();
       }
-      if (next.smokeBlend !== undefined) {
-        mediaQueue.setSmokeBlend(next.smokeBlend);
+      if (next.smokeBlend !== undefined || next.smokeEnabled !== undefined) {
+        mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
       }
       if (next.frameScale !== undefined) {
         mediaQueue.setFrameScale(next.frameScale);
@@ -1044,6 +1110,7 @@ export function createGalleryVfx(
     dispose() {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
+      resizeObserver?.disconnect();
       controls.removeEventListener('start', onControlsStart);
       controls.dispose();
 

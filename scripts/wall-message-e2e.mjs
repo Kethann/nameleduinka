@@ -14,7 +14,7 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.setViewport({ width: 1440, height: 1000 });
-  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
+  await page.goto(server.resolvedUrls.local[0] + '#/editor/gallery', { waitUntil: 'networkidle0' });
   await page.waitForSelector('#wall-message');
   await page.evaluate(async () => { await document.fonts.load('500 100px "Wall Handwriting"'); });
   assert(await page.evaluate(() => document.fonts.check('500 100px "Wall Handwriting"')));

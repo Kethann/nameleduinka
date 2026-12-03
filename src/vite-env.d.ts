@@ -22,6 +22,8 @@ declare module 'mind-ar/dist/mindar-image.prod.js' {
     worker: Worker;
     addImageTargetsFromBuffer(buffer: ArrayBuffer): { dimensions: [number, number][] };
     dummyRun(input: HTMLVideoElement): void;
+    detect(input: HTMLCanvasElement): Promise<{ featurePoints: unknown[] }>;
+    match(points: unknown[], targetIndex: number): Promise<{ modelViewTransform: number[][] | null }>;
     processVideo(input: HTMLVideoElement): void;
     stopProcessVideo(): void;
     dispose(): void;

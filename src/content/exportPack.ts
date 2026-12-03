@@ -30,6 +30,10 @@ export async function buildContentPack(drafts: Draft[]): Promise<Blob> {
     const giftPoster = {
       ...p,
       image: up(p.image),
+      gallery: p.gallery ? { ...p.gallery,
+        clips: p.gallery.clips.map((m) => ({ ...m, src: up(m.src) })),
+        photos: p.gallery.photos.map((m) => ({ ...m, src: up(m.src) })),
+      } : undefined,
       video: { ...p.video, src: up(p.video.src) },
       depth: p.depth ? { ...p.depth, src: up(p.depth.src) } : undefined,
       layers: p.layers.map((l) => ({ ...l, src: up(l.src) })),

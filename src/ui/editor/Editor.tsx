@@ -199,6 +199,7 @@ export default function Editor() {
           ← Scanner
         </a>
         <h1>Creator</h1>
+        <a href="#/editor/gallery" className="button-link">Gallery &amp; VFX tools</a>
         <span className={'save ' + save} aria-live="polite">
           {save === 'saved' ? 'Saved on this device' : save === 'saving' ? 'Saving…' : 'Not saved'}
         </span>
@@ -240,7 +241,7 @@ export default function Editor() {
             {drafts?.length ?? 0} of {MAX_POSTERS} posters
           </p>
           <hr />
-          <a className="button-link" href="./?source=drafts#/" aria-disabled={readyCount === 0}>
+          <a className="button-link" href={current?.poster.gallery ? '#/' : './?source=drafts#/scan'} aria-disabled={readyCount === 0}>
             Scan my drafts{readyCount ? ` (${readyCount})` : ''}
           </a>
           <button onClick={exportPack} disabled={exporting || readyCount === 0}>
@@ -272,7 +273,16 @@ export default function Editor() {
             </aside>
           )}
           {current ? (
-            <DraftEditor key={current.id} draft={current} onChange={onChange} onDelete={() => void remove(current.id)} />
+            current.poster.gallery ? <section className="panel">
+              <h2>{current.poster.title}</h2>
+              <p>This finalized gallery uses the same saved media and settings in Viewer.</p>
+              <p>Open Gallery &amp; VFX tools and choose it under Reopen saved gallery to make corrections.</p>
+              <div className="row wrap">
+                <a className="button-link" href="#/editor/gallery">Edit gallery</a>
+                <a className="button-link" href="#/">Open Viewer</a>
+                <button onClick={() => void remove(current.id)}>Delete gallery</button>
+              </div>
+            </section> : <DraftEditor key={current.id} draft={current} onChange={onChange} onDelete={() => void remove(current.id)} />
           ) : (
             drafts && (
               <div className="empty">

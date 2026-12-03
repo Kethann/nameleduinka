@@ -2,6 +2,7 @@
   position: relative;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   background: #121016;
   color: #f4f1ea;
@@ -16,10 +17,97 @@
   height: 100%;
 }
 
+.lpv-viewer-nav,
+.lpv-viewer-playback {
+  position: absolute;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  background: rgba(18, 15, 24, 0.86);
+  backdrop-filter: blur(14px);
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
+}
+
+.lpv-viewer-nav {
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+}
+
+.lpv-viewer-playback {
+  bottom: max(12px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lpv-viewer-nav button,
+.lpv-viewer-nav a,
+.lpv-viewer-playback button {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+
 .lpv-canvas-host canvas {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
+}
+
+.lpv-live-camera {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #121016;
+}
+
+.lpv-mode-switch {
+  position: absolute;
+  z-index: 16;
+  left: 50%;
+  bottom: max(90px, calc(env(safe-area-inset-bottom) + 82px));
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(360px, calc(100% - 28px));
+  padding: 8px 12px;
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  background: #120f18ed;
+  text-align: center;
+}
+.lpv-mode-switch > div { display: flex; gap: 8px; }
+.lpv-mode-switch button {
+  min-height: 44px;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #ffffff40;
+  border-radius: 10px;
+  color: #f4f1ea;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.lpv-mode-switch button[aria-pressed="true"] { background: #ce853e; color: #161018; }
+.lpv-mode-switch button:disabled { opacity: 0.6; cursor: wait; }
+.lpv-mode-switch svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.lpv-mode-switch small { display: block; margin-top: 6px; font-size: 11px; line-height: 1.35; }
+.lpv-creator-fields { display: contents; border: 0; padding: 0; min-width: 0; }
+.lpv-finalize label { display: grid; gap: 5px; font-size: 12px; }
+.lpv-finalize input, .lpv-finalize select {
+  box-sizing: border-box; min-width: 0; width: 100%; min-height: 44px;
+  background: #171721; color: #f4f1ea; border: 1px solid #ffffff40; border-radius: 8px; padding: 8px;
 }
 
 .lpv-drop-overlay {
@@ -348,6 +436,9 @@
   width: 100%;
   accent-color: #ebb05e;
 }
+.lpv-slider-controls { display: grid; grid-template-columns: minmax(0, 1fr) 76px; gap: 10px; align-items: center; }
+.lpv-slider-number { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border: 1px solid #74677e; border-radius: 8px; padding: 6px; background: #211c27; color: #fff8ef; font: inherit; font-variant-numeric: tabular-nums; }
+.lpv-slider-number:focus-visible { outline: 2px solid #ebb05e; outline-offset: 2px; }
 
 /* Bottom Playback Bar */
 .lpv-playback-bar {
@@ -443,7 +534,7 @@
 
 .lpv-toast {
   position: absolute;
-  top: 16px;
+  top: max(98px, calc(env(safe-area-inset-top) + 90px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 50;
@@ -454,6 +545,9 @@
   color: #ffe9c2;
   font-size: 0.8rem;
   font-weight: 600;
+  box-sizing: border-box;
+  max-width: calc(100% - 28px);
+  pointer-events: none;
 }
 
 .sr-only {
@@ -466,11 +560,24 @@
 
 @media (max-width: 720px) {
   .lpv-hud-tl {
-    width: 205px;
+    box-sizing: border-box;
+    width: calc(100% - 28px);
     padding: 9px 10px;
   }
+  .lpv-hud-header {
+    min-height: 44px;
+    margin-bottom: 0;
+  }
+  .lpv-hud-tl .lpv-layers,
+  .lpv-hud-tl .lpv-palette-block,
+  .lpv-hud-tl .lpv-phase-badge {
+    display: none;
+  }
   .lpv-director {
-    width: 245px;
+    box-sizing: border-box;
+    top: 94px;
+    width: calc(100% - 28px);
+    max-height: calc(100dvh - 300px);
   }
 }
 
@@ -486,6 +593,9 @@
 }
 
 .lpv-scan-card {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   width: min(520px, 100%);
   border-radius: 16px;
   background: rgba(22, 18, 30, 0.94);
@@ -497,6 +607,8 @@
 }
 
 .lpv-scan-head {
+  gap: 12px;
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -523,6 +635,20 @@
   height: 100%;
   object-fit: cover;
 }
+
+.lpv-scan-feed { position: absolute; inset: 0; }
+.lpv-scan-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.lpv-scan-placeholder { position: relative; pointer-events: none; }
+.lpv-scan-card [hidden] { display: none; }
+.lpv-layer-controls { display: grid; gap: 10px; margin: 14px 0; min-width: 0; }
+.lpv-layer-controls select { width: 100%; min-width: 0; min-height: 44px; color: #f7f3ec; background: #211c27; border: 1px solid #665a70; border-radius: 8px; padding: 8px; }
+.lpv-layer-controls small { line-height: 1.5; overflow-wrap: anywhere; }
+.lpv-gift-intro { text-align: center; overflow-wrap: anywhere; }
+.lpv-gift-intro p { margin: 8px 0; line-height: 1.5; }
+.lpv-gift-message { white-space: pre-wrap; font-size: 1.15rem; }
+.lpv-scan-card button { min-height: 44px; }
+.lpv-scan-card button:disabled { opacity: 0.45; cursor: not-allowed; }
+.lpv-scan-card small { line-height: 1.5; color: #c9c3cf; }
 
 .lpv-scan-placeholder {
   padding: 16px;
@@ -575,3 +701,74 @@
 
 .lpv-message-input:focus-visible { outline: 2px solid #bdabff; outline-offset: 2px; }
 
+.lpv-start {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: max(32px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  background:
+    radial-gradient(ellipse at 22% 20%, #46254050 0%, transparent 48%),
+    radial-gradient(ellipse at 80% 54%, #35245440 0%, transparent 48%),
+    radial-gradient(ellipse at 52% 100%, #46233128 0%, transparent 55%), #0d0b12;
+  color: #f5f0f6;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+}
+.lpv-start-content {
+  width: min(100%, 440px); box-sizing: border-box; padding: 28px 36px;
+  border: 1px solid #ffffff0d; border-radius: 32px;
+  background: linear-gradient(155deg, #ffffff05, #ffffff01);
+  box-shadow: 0 32px 100px -50px #000000;
+}
+.lpv-start-brand { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 17px; font-weight: 650; letter-spacing: -.4px; }
+.lpv-start-mark { font-size: 27px; color: #f3c6a5; line-height: 1; }
+.lpv-start-art { position: relative; width: min(100%, 280px); aspect-ratio: 1; margin: 14px auto 16px; background: radial-gradient(ellipse, #a1387140, #6939a018 42%, transparent 68%); }
+.lpv-welcome-sculpture { display: block; width: 100%; height: 100%; }
+.lpv-start h1 { margin: 0 0 14px; font-size: clamp(30px, 5vw, 38px); line-height: 1.14; letter-spacing: -1.4px; font-weight: 550; }
+.lpv-start h1 span { color: #e8adbf; }
+.lpv-start p { margin: 0 0 28px; color: #b9b0c1; font-size: 14px; line-height: 1.6; }
+.lpv-start-actions { display: grid; gap: 12px; margin-bottom: 24px; }
+.lpv-start-actions button, .lpv-start-actions label {
+  position: relative; display: grid; grid-template-columns: 24px 1fr 20px; align-items: center; gap: 12px; min-height: 58px; padding: 0 18px; text-align: left;
+  box-sizing: border-box; border: 1px solid #ffffff24; border-radius: 18px;
+  background: #ffffff08; color: inherit; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+  transition: background-color .15s, box-shadow .15s;
+}
+.lpv-start-actions button { background: #f1c5a7; border-color: #f1c5a7; color: #28192b; box-shadow: 0 8px 30px -14px #eea88765; }
+.lpv-start-icon { width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.lpv-start-arrow { text-align: right; font-size: 20px; font-weight: 400; opacity: .75; }
+@media (hover: hover) { .lpv-start-actions button:hover { background: #ffdbc2; } .lpv-start-actions label:hover { background: #ffffff12; } }
+.lpv-start-actions input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.lpv-start-actions :focus-visible, .lpv-start-actions label:focus-within { outline: 3px solid #f3d1fa; outline-offset: 4px; }
+.lpv-start small { display: block; font-size: 11px; line-height: 1.5; color: #a69bad; }
+@media (max-width: 480px) {
+  .lpv-start { padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom)); }
+  .lpv-start-content { padding: 24px 16px; border-color: transparent; background: transparent; box-shadow: none; }
+  .lpv-start-art { width: min(100%, 248px); margin: 16px auto; }
+}
+@media (prefers-reduced-motion: reduce) { .lpv-start-actions button, .lpv-start-actions label { transition: none; } }
+
+/* Let the browser scroll/zoom UI normally; only the 3D canvas owns gestures. */
+.lpv-root :is(button, a, label), .lpv-start :is(button, a, label) {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.lpv-root :is(button, a), .lpv-start-actions > * { min-width: 44px; }
+.lpv-scan-card, .lpv-director { overscroll-behavior: contain; }
+.lpv-start { padding-left: max(20px, env(safe-area-inset-left)); padding-right: max(20px, env(safe-area-inset-right)); }
+.lpv-start-actions > :active { box-shadow: inset 0 0 0 2px #ffffff50; }
+@media (pointer: coarse) {
+  .lpv-root button, .lpv-root select { min-height: 48px; }
+  .lpv-root :is(input:not([type='range']), select, textarea) { font-size: 16px; }
+  .lpv-root input[type='range'] { min-height: 44px; touch-action: pan-y; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lpv-root *, .lpv-start * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 600px) {
+  .lpv-hud-tl { width: 42%; left: max(14px, env(safe-area-inset-left)); padding: 9px 10px; }
+  .lpv-hud-tl .lpv-layers, .lpv-hud-tl .lpv-palette-block, .lpv-hud-tl .lpv-phase-badge { display: none; }
+  .lpv-hud-header { margin: 0; min-height: 44px; }
+  .lpv-director { top: 14px; right: max(14px, env(safe-area-inset-right)); width: 45%; max-height: calc(100dvh - 200px); }
+}

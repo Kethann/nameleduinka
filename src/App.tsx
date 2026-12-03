@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { LiquidPaintVfx } from './features/liquid-paint-vfx/LiquidPaintVfx';
 import { Viewer } from './ui/Viewer';
+import { resolveAppRoute } from './lib/creatorAccess';
 
 // The creator tools are only loaded when someone opens them.
 const Editor = lazy(() => import('./ui/editor/Editor'));
@@ -16,7 +17,8 @@ function useHashRoute() {
 }
 
 export function App() {
-  const hash = useHashRoute();
+  const hash = resolveAppRoute(location.pathname, useHashRoute());
+  if (hash === '#/editor/gallery') return <LiquidPaintVfx key="creator-gallery" creator />;
   if (hash.startsWith('#/editor')) {
     return (
       <Suspense fallback={<div className="panel center"><p>Loading the creator…</p></div>}>
@@ -26,5 +28,6 @@ export function App() {
   }
   const gift = /^#\/gift\/([a-z0-9-]{1,64})$/.exec(hash)?.[1];
   if (gift) return <Viewer key={'gift-' + gift} giftId={gift} />;
-  return <LiquidPaintVfx />;
+  if (hash === '#/scan') return <Viewer key="scanner" />;
+  return <LiquidPaintVfx key="viewer-gallery" />;
 }

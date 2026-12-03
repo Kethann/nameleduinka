@@ -8,6 +8,7 @@ const LAYER_NAMES = [
 ];
 
 interface TimelineHudProps {
+  creator: boolean;
   hud: VfxHudState;
   onCopyHex: (hex: string) => void;
   onTogglePlay: () => void;
@@ -15,9 +16,11 @@ interface TimelineHudProps {
   onReturnPaint: () => void;
   onExtractPaint: () => void;
   onOpenScanner: () => void;
+  onHome?: () => void;
 }
 
 export function TimelineHud({
+  creator,
   hud,
   onCopyHex,
   onTogglePlay,
@@ -25,9 +28,25 @@ export function TimelineHud({
   onReturnPaint,
   onExtractPaint,
   onOpenScanner,
+  onHome,
 }: TimelineHudProps) {
   const isSettled = hud.progress >= 0.96 || hud.progress <= 0.06;
   const pct = Math.round(hud.progress * 100);
+
+  if (!creator) return (
+    <>
+      <nav className="lpv-viewer-nav" aria-label="Viewer">
+        <button type="button" className="lpv-btn-sm" onClick={onHome}>Home</button>
+        <button type="button" className="lpv-btn-action" onClick={onOpenScanner}>Scan picture</button>
+      </nav>
+      <div className="lpv-viewer-playback" role="region" aria-label="Experience playback">
+        <button type="button" className="lpv-btn-sm" onClick={onTogglePlay}>
+          {hud.playing && !hud.holding ? 'Pause' : 'Play'}
+        </button>
+        <button type="button" className="lpv-btn-sm" onClick={() => onSeek(0)}>Replay</button>
+      </div>
+    </>
+  );
 
   return (
     <>

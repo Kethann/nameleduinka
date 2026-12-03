@@ -104,6 +104,7 @@ export function referencedPaths(p: Poster): Set<string> {
   if (p.depth) s.add(p.depth.src);
   for (const l of p.layers) s.add(l.src);
   for (const it of p.room.items) s.add(it.src);
+  for (const m of [...(p.gallery?.clips ?? []), ...(p.gallery?.photos ?? [])]) s.add(m.src);
   return s;
 }
 
@@ -118,6 +119,9 @@ export function draftProblems(d: Draft): string[] {
   if (d.poster.depth && !d.files[d.poster.depth.src]) errors.push('The depth map is missing; measure depth again or remove 3D.');
   for (const l of d.poster.layers) if (!d.files[l.src]) errors.push(`Layer "${l.id}" is missing its file.`);
   for (const it of d.poster.room.items) if (!d.files[it.src]) errors.push(`Room item "${it.id}" is missing its file.`);
+  for (const m of [...(d.poster.gallery?.clips ?? []), ...(d.poster.gallery?.photos ?? [])]) {
+    if (!d.files[m.src]) errors.push(`Gallery media "${m.name}" is missing its file.`);
+  }
   return errors;
 }
 
@@ -147,6 +151,10 @@ export function draftsToManifest(drafts: Draft[]): { manifest: Manifest; targets
     return {
       ...p,
       image: blobUrl(d, p.image),
+      gallery: p.gallery ? { ...p.gallery,
+        clips: p.gallery.clips.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
+        photos: p.gallery.photos.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
+      } : undefined,
       video: { ...p.video, src: blobUrl(d, p.video.src) },
       depth: p.depth && d.files[p.depth.src] ? { ...p.depth, src: blobUrl(d, p.depth.src) } : undefined,
       layers: p.layers.map((l) => ({ ...l, src: blobUrl(d, l.src) })),

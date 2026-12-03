@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { gallerySettingsSchema } from './gallerySettings';
 import { formatIssues, recipeSchema, type ParseResult } from '../effects/recipe';
 
 /**
@@ -100,6 +101,13 @@ export const entranceSchema = z.object({
 export type Entrance = z.infer<typeof entranceSchema>;
 
 export const posterSchema = z.object({
+  gallery: z.object({
+    settings: gallerySettingsSchema,
+    defaultMode: z.enum(['camera', 'hand']).default('camera'),
+    mode: z.enum(['video', 'photos']),
+    clips: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).min(1).max(4),
+    photos: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).max(12),
+  }).refine((g) => g.mode !== 'photos' || g.photos.length > 0, 'Photo playback needs at least one photo.').optional(),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'id: lowercase letters, digits and dashes'),
   title: z.string().min(1).max(120),
   /** The printed poster image (also used for previews). */
@@ -185,6 +193,10 @@ export function resolveManifest(m: Manifest, baseUrl: string): Manifest {
     posters: m.posters.map((p) => ({
       ...p,
       image: r(p.image),
+      gallery: p.gallery ? { ...p.gallery,
+        clips: p.gallery.clips.map((m) => ({ ...m, src: r(m.src) })),
+        photos: p.gallery.photos.map((m) => ({ ...m, src: r(m.src) })),
+      } : undefined,
       video: { ...p.video, src: r(p.video.src) },
       depth: p.depth ? { ...p.depth, src: r(p.depth.src) } : undefined,
       layers: p.layers.map((l) => ({ ...l, src: r(l.src) })),

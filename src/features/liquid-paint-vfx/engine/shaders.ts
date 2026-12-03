@@ -560,7 +560,7 @@ export function createDepthMediaShaderMaterial(
         // Soft blended smoke aura around the image / PNG silhouette
         float auraBase = uIsPng > 0.5 ? smoothstep(0.02, 0.55, srcAlpha) * rectEdge : softBorder;
         float auraMask = smoothstep(0.98, edgeRadius - 0.20, ellip - noiseFeather * 1.15) * (1.0 - auraBase * 0.72) * rectEdge;
-        float smokeAura = auraMask * smoothstep(0.16, 0.76, smoke) * revealT * entryFade;
+        float smokeAura = auraMask * smoothstep(0.16, 0.76, smoke) * revealT * entryFade * smoothstep(0.0, 0.25, uSmokeBlend);
 
         float alpha = (mask + smokeAura * 0.48 * (1.0 - mask)) * exitFade * uVisibility;
         if (alpha < 0.002) discard;

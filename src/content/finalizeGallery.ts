@@ -1,0 +1,65 @@
+import { draftProblems, draftsToManifest, getDraft, listDrafts, saveDraft, type Draft } from './drafts';
+import { prepareGalleryExperience } from './prepareGalleryExperience';
+import type { GallerySettings, GalleryViewMode } from './gallerySettings';
+import { posterSchema } from './schema';
+import { compileTarget } from './targets';
+
+interface Media { url: string; name: string }
+export interface GallerySnapshot {
+  id?: string;
+  title: string;
+  artwork: Blob;
+  settings: GallerySettings;
+  defaultMode: GalleryViewMode;
+  mode: 'video' | 'photos';
+  clips: Media[];
+  photos: Media[];
+}
+
+/** Compile and save an independent, scanner-ready experience; never partially save. */
+export async function finalizeGallery(snapshot: GallerySnapshot, progress: (percent: number) => void): Promise<Draft> {
+  if (!snapshot.clips.length) throw new Error('Add at least one video before finalizing.');
+  if (snapshot.mode === 'photos' && !snapshot.photos.length) throw new Error('Add a photo layer or select video playback.');
+  const existing = snapshot.id ? await getDraft(snapshot.id) : undefined;
+  if (snapshot.id && !existing?.poster.gallery) throw new Error('The saved gallery is missing. Save a new experience instead.');
+  if (!existing && (await listDrafts()).length >= 5) throw new Error('Five drafts are already saved. Remove one in Creator first.');
+  const id = existing?.id ?? `gallery-${crypto.randomUUID()}`;
+  const files: Record<string, Blob> = { [`${id}/picture.png`]: snapshot.artwork };
+  const copy = async (media: Media[], kind: string) => {
+    const result: { src: string; name: string }[] = [];
+    for (const [index, item] of media.entries()) {
+      const response = await fetch(item.url);
+      if (!response.ok) throw new Error(`Could not save ${item.name}.`);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error(`${item.name} is empty.`);
+      if (blob.size > 24 * 1024 * 1024) throw new Error(`${item.name} is larger than 24 MB. Choose a smaller file.`);
+      const extensions: Record<string, string> = {
+        'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogv',
+        'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
+        'image/avif': 'avif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
+      };
+      const ext = extensions[blob.type.split(';')[0]!] ?? (kind === 'clip' ? 'mp4' : 'png');
+      const src = `${id}/${kind}-${index}.${ext}`;
+      files[src] = blob; result.push({ src, name: item.name.slice(0, 200) });
+    }
+    return result;
+  };
+  const clips = await copy(snapshot.clips, 'clip');
+  const photos = await copy(snapshot.photos, 'photo');
+  const poster = posterSchema.parse({
+    id, title: snapshot.title.trim(), image: `${id}/picture.png`, aspect: 1.25,
+    video: { src: clips[0]!.src },
+    gallery: { settings: snapshot.settings, defaultMode: snapshot.defaultMode, mode: snapshot.mode, clips, photos },
+  });
+  const { data } = await compileTarget(snapshot.artwork, progress);
+  const draft: Draft = { id, poster, files, target: data, updatedAt: Date.now() };
+  const problems = draftProblems(draft);
+  if (problems.length) throw new Error(problems.join(' '));
+  const pack = draftsToManifest([draft])!;
+  try {
+    const ready = await prepareGalleryExperience(pack.manifest.posters[0]!, AbortSignal.timeout(90000));
+    ready.release();
+  } finally { pack.release(); }
+  await saveDraft(draft);
+  return draft;
+}

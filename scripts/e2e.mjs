@@ -84,7 +84,7 @@ let giftIdValue = '';
 try {
   // ---------------- viewer ----------------
   await step('home page lists 3 published posters', async () => {
-    await page.goto(base, { waitUntil: 'networkidle0' });
+    await page.goto(base + '#/scan', { waitUntil: 'networkidle0' });
     await page.waitForSelector('::-p-text(3 posters ready)', { timeout: 20000 });
   });
 
@@ -621,7 +621,7 @@ try {
 
   await step('drafts: the new poster scans from "My drafts" after a reload', async () => {
     await page.setViewport({ width: 420, height: 860 });
-    await page.goto(base + '?source=drafts#/', { waitUntil: 'networkidle0' });
+    await page.goto(base + '?source=drafts#/scan', { waitUntil: 'networkidle0' });
     await page.waitForSelector('::-p-text(1 poster ready)', { timeout: 20000 });
     await clickText('Start');
     await page.waitForSelector('::-p-text(Test Poster)', { timeout: 90000 });
@@ -864,7 +864,7 @@ if (!failed) {
   photoPage.on('console', (m) => { if (m.type() === 'error') problems.push('photo scan: ' + m.text()); });
   try {
     await step('photo demo: camera recognises the photograph and plays its animation', async () => {
-      await photoPage.goto(base + '?source=drafts#/', { waitUntil: 'networkidle0' });
+      await photoPage.goto(base + '?source=drafts#/scan', { waitUntil: 'networkidle0' });
       await (await photoPage.waitForSelector('::-p-text(Start)', { timeout: 20000 })).click();
       await photoPage.waitForSelector('.chip::-p-text(Mountain lake)', { timeout: 90000 });
       await photoPage.waitForFunction(() => [...document.querySelectorAll('#media-park video')]

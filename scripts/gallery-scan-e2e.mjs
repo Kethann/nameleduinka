@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import puppeteer from 'puppeteer-core';
+import { preview } from 'vite';
+import { findChrome } from './chrome.mjs';
+
+const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 5201 } });
+let browser;
+try {
+  browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: [
+    '--enable-unsafe-swiftshader', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+    `--use-file-for-fake-video-capture=${path.resolve('.e2e/camera.y4m')}`, '--no-first-run',
+  ] });
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
+  const click = async (text) => { const b = await page.waitForSelector(`button::-p-text(${text})`); await b.click(); };
+  const disabled = () => page.$eval('button::-p-text(Experience it)', (b) => b.disabled);
+  const status = async (text, timeout = 90000) => page.waitForFunction((s) => document.querySelector('.lpv-scan-status')?.textContent.includes(s), { timeout }, text);
+  assert.equal(await page.$('.lpv-director'), null);
+  assert(await page.$('.lpv-start'), 'Public starts on a plain entry page');
+  assert.equal(await page.$('canvas'), null, 'No demo renderer on the start page');
+  assert.equal(await page.$('a[href*="editor"]'), null);
+  await page.screenshot({ path: '.e2e/public-start-desktop.png' });
+  await page.setViewport({ width: 390, height: 844 });
+  await page.screenshot({ path: '.e2e/public-start-phone.png' });
+  for (const [width, height] of [[320, 740], [390, 844], [768, 1024], [844, 390], [1280, 900]]) {
+    await page.setViewport({ width, height });
+    assert(await page.evaluate(() => {
+      const card = document.querySelector('.lpv-start-content').getBoundingClientRect();
+      const actions = [...document.querySelectorAll('.lpv-start-actions > *')].map((el) => el.getBoundingClientRect());
+      return document.documentElement.scrollWidth <= innerWidth && card.left >= 0 && card.right <= innerWidth
+        && actions.every((r) => r.height >= 44 && r.left >= card.left && r.right <= card.right)
+        && Math.abs(actions[0].left - actions[1].left) < 1 && Math.abs(actions[0].width - actions[1].width) < 1;
+    }), `Aligned public start controls at ${width}x${height}`);
+  }
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  assert.equal(await page.$eval('.lpv-start-actions button', (el) => getComputedStyle(el).transitionDuration), '0s');
+  await page.emulateMediaFeatures([]);
+  await page.setViewport({ width: 1280, height: 900 });
+  await click('Scan image'); await status('Use the camera');
+  const publicPage = await browser.newPage();
+  const publicUrl = new URL(server.resolvedUrls.local[0]);
+  publicUrl.hostname = 'public.localhost'; publicUrl.pathname = '/creator/gallery';
+  await publicPage.goto(publicUrl.href, { waitUntil: 'networkidle0' });
+  await publicPage.waitForSelector('.lpv-director');
+  await publicPage.reload({ waitUntil: 'networkidle0' });
+  assert(await publicPage.$('.lpv-director'), 'Direct creator route survives reload on a website hostname');
+  await publicPage.goto(new URL('/creator', publicUrl).href, { waitUntil: 'networkidle0' });
+  await publicPage.waitForSelector('.editor');
+  await publicPage.click('a[href="#/"]');
+  await publicPage.waitForSelector('.lpv-start');
+  assert.equal(await publicPage.$('a[href*="editor"]'), null);
+  await publicPage.close();
+  assert.equal(await page.$('[aria-label="Timeline scrubber"]'), null);
+  await page.evaluate(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['bad'], 'viewer-upload.png', { type: 'image/png' }));
+    document.querySelector('.lpv-root').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+  });
+  assert.equal(await page.$('.lpv-toast'), null, 'Viewer file drops must not edit the artwork');
+  assert(await page.$('input[aria-label="Picture to match"]'));
+  assert(await disabled());
+  await click('Use camera'); await status('Ready to experience', 120000);
+  await click('Experience it');
+  await page.waitForSelector('.lpv-scan-backdrop', { hidden: true });
+  await page.screenshot({ path: '.e2e/gallery-viewer-desktop.png' });
+  await page.setViewport({ width: 390, height: 844 });
+  assert(await page.$eval('.lpv-viewer-nav', (el) => {
+    const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth;
+  }));
+  await page.screenshot({ path: '.e2e/gallery-viewer-phone.png' });
+  await click('Home'); await page.waitForSelector('.lpv-start');
+  assert.equal(await page.$('canvas'), null, 'Home releases the experience renderer');
+  await (await page.$('input[aria-label="Upload image"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));
+  await status('Ready to experience');
+  assert.equal(await disabled(), false, 'Public upload must match and fully load before entry');
+  await click('Experience it');
+  await page.waitForSelector('.lpv-viewer-nav');
+  assert.equal(await page.$('.lpv-director'), null);
+  await click('Home'); await page.waitForSelector('.lpv-start');
+  await click('Scan image'); await status('Use the camera');
+  await click('Close'); await page.waitForSelector('.lpv-start');
+  await page.evaluate(() => { location.hash = '#/editor'; });
+  await page.waitForSelector('a[href="#/editor/gallery"]');
+  await page.click('a[href="#/editor/gallery"]');
+  await page.waitForSelector('.lpv-director');
+  assert(await page.$('input[type="file"]'), 'Creator retains upload tools');
+  assert(await page.$('[aria-label="Timeline scrubber"]'));
+  assert(await page.evaluate(() => {
+    const hud = document.querySelector('.lpv-hud-tl').getBoundingClientRect();
+    const director = document.querySelector('.lpv-director').getBoundingClientRect();
+    return director.top >= hud.bottom && director.left >= 0 && director.right <= innerWidth;
+  }), 'Phone creator panels must not overlap');
+  await page.screenshot({ path: '.e2e/gallery-creator-phone.png' });
+  await page.setViewport({ width: 1280, height: 900 });
+  console.log('PASS: plain public entry, matching upload, camera, Home/cancel cleanup and separate direct creator website routes');
+  await page.evaluate(() => { window.galleryCanvas = document.querySelector('.lpv-canvas-host canvas'); });
+  await click('Scan / Upload');
+  await status('Use the camera');
+  assert(await disabled());
+  let releaseVideo;
+  let holdVideo = true;
+  let corruptVideo = false;
+  let giftManifest = false;
+  await page.setCacheEnabled(false);
+  await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    if (giftManifest && request.url().endsWith('/content/manifest.json')) {
+      const manifest = JSON.parse(fs.readFileSync('public/content/manifest.json', 'utf8'));
+      manifest.posters[0].unlisted = true;
+      manifest.posters[0].gift = { message: 'A little joy, just for you.', from: 'Kethan' };
+      void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(manifest) });
+    } else if (corruptVideo && request.url().endsWith('/ember-night/video.mp4')) {
+      void request.respond({ status: 200, contentType: 'video/mp4', body: 'not a decodable video' });
+    } else if (holdVideo && request.url().endsWith('/ember-night/video.mp4')) {
+      holdVideo = false; releaseVideo = () => request.continue();
+    } else void request.continue();
+  });
+  const upload = await page.$('input[aria-label="Picture to match"]');
+  await upload.uploadFile(path.resolve('public/content/ember-night/poster.png'));
+  await status('Downloading and checking');
+  assert(await disabled(), 'Enter must remain disabled while a media download is pending');
+  const downloadDeadline = Date.now() + 10000;
+  while (!releaseVideo) {
+    assert(Date.now() < downloadDeadline, 'Expected the preparation video request');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  await releaseVideo();
+  await status('Ready to experience');
+  assert.equal(await disabled(), false);
+  fs.mkdirSync('.e2e', { recursive: true });
+  await page.screenshot({ path: '.e2e/gallery-scan-ready.png' });
+  await click('Experience it');
+  await page.waitForSelector('.lpv-scan-backdrop', { hidden: true, timeout: 60000 });
+  assert(await page.evaluate(() => window.galleryCanvas === document.querySelector('.lpv-canvas-host canvas')));
+  await page.screenshot({ path: '.e2e/gallery-scan-open.png' });
+  console.log('PASS: real image feature match, readiness gate, video loaded and existing renderer preserved');
+  await click('Scan / Upload');
+  await status('Use the camera');
+  await page.setViewport({ width: 390, height: 844 });
+  await page.screenshot({ path: '.e2e/gallery-scan-phone.png' });
+  assert(await page.$eval('.lpv-scan-card', (el) => {
+    const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight;
+  }));
+  await click('Use camera');
+  await status('Ready to experience', 120000);
+  assert.equal(await disabled(), false);
+  assert.equal(await page.$('.lpv-scan-video'), null);
+  await click('Close');
+  assert(await page.evaluate(() => window.galleryCanvas === document.querySelector('.lpv-canvas-host canvas')));
+  console.log('PASS: real fake-camera match, camera released after match, cancel and phone bounds');
+  await click('Scan / Upload'); await status('Use the camera');
+  const noMatchInput = await page.$('input[aria-label="Picture to match"]');
+  await noMatchInput.uploadFile(path.resolve('public/demo/photo/picture.jpg'));
+  await status('No match found'); assert(await disabled());
+  await click('Close');
+  console.log('PASS: unrelated uploaded picture cannot enable Experience it');
+  corruptVideo = true;
+  await click('Scan / Upload'); await status('Use the camera');
+  const failedInput = await page.$('input[aria-label="Picture to match"]');
+  await failedInput.uploadFile(path.resolve('public/content/ember-night/poster.png'));
+  await status('could not be decoded'); assert(await disabled());
+  await click('Close'); corruptVideo = false;
+  console.log('PASS: corrupt video keeps Experience it disabled');
+  giftManifest = true;
+  for (const source of ['upload', 'camera']) {
+    await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
+    if (source === 'upload') {
+      await (await page.$('input[aria-label="Upload image"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));
+    } else {
+      await click('Scan image'); await status('Use the camera'); await click('Use camera');
+    }
+    await status('Ready to experience', 120000);
+    await page.waitForSelector('[data-testid="matched-gift-intro"]');
+    assert.equal(await page.$eval('#scan-title', (el) => el.textContent), 'A gift for you');
+    assert(await page.$eval('.lpv-gift-intro', (el) => el.textContent.includes('From Kethan') && el.textContent.includes('A little joy, just for you.')));
+    assert.equal(await page.$('button::-p-text(Experience it)'), null);
+    assert.equal(await page.$eval('button::-p-text(Open gift)', (el) => el.disabled), false);
+    assert.equal(await page.$('.lpv-scan-video'), null);
+    await page.screenshot({ path: `.e2e/matched-gift-${source}.png` });
+    await click('Open gift');
+    await page.waitForSelector('.lpv-scan-backdrop', { hidden: true });
+    await page.waitForSelector('.lpv-viewer-nav');
+    await click('Home'); await page.waitForSelector('.lpv-start');
+  }
+  giftManifest = false;
+  await click('Scan image'); await status('Use the camera');
+  assert.equal(await page.$('[data-testid="matched-gift-intro"]'), null, 'Gift intro must not leak into a new scan');
+  await click('Close');
+  console.log('PASS: camera and uploaded gift matches show message/sender before Open gift; Home resets the intro');
+  // Fake-camera Chrome flags can override browser permission settings. Reject the
+  // real API deterministically for this final denial-path check instead.
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Camera denied for test', 'NotAllowedError'); };
+  });
+  await click('Scan image'); await status('Use the camera');
+  await click('Use camera'); await status('Camera access was blocked');
+  assert(await disabled());
+  assert.equal(await page.$eval('button::-p-text(Upload picture)', (button) => button.disabled), false);
+  await click('Close');
+  console.log('PASS: camera denial retains the upload alternative');
+  assert.deepEqual(errors, []);
+} finally { await browser?.close(); await server.httpServer.close(); }

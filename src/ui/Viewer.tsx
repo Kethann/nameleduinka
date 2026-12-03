@@ -394,11 +394,6 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
                 </p>
               </>
             )}
-            <div className="home-foot">
-              <a className="link" href="#/editor">
-                Make your own
-              </a>
-            </div>
           </div>
         </div>
       )}
