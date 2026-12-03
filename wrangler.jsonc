@@ -1,10 +1,19 @@
 {
   "name": "arx",
+  "main": "worker/index.ts",
   "account_id": "04a2fa2640d32823b8ab6be3ab0a4566",
   "compatibility_date": "2026-11-29",
   "workers_dev": true,
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "misty-hat-c167.cloudflareaccess.com",
+    "ACCESS_AUD": "c068a4f0c4d7c580a8190053cc37e3418698a6212664cee916e3fe503b8c1dde",
+    "CREATOR_EMAIL": "kethanartzz@gmail.com"
+  },
+  "r2_buckets": [{ "binding": "ARX_MEDIA", "bucket_name": "arx-media" }],
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/creator/api/*"],
     "not_found_handling": "single-page-application"
   }
 }

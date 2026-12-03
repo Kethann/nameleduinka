@@ -15,7 +15,7 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${m.text()} ${m.location().url ?? ''}`); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
   const click = async (text) => { const b = await page.waitForSelector(`button::-p-text(${text})`); await b.click(); };
@@ -70,7 +70,10 @@ try {
   assert(await disabled());
   await click('Use camera'); await status('Ready to experience', 120000);
   await click('Experience it');
-  await page.waitForSelector('.lpv-scan-backdrop', { hidden: true });
+  await page.waitForSelector('.lpv-scan-backdrop', { hidden: true }).catch(async (error) => {
+    console.error({ errors, text: await page.evaluate(() => document.body.innerText.slice(-4000)) });
+    throw error;
+  });
   await page.screenshot({ path: '.e2e/gallery-viewer-desktop.png' });
   await page.setViewport({ width: 390, height: 844 });
   assert(await page.$eval('.lpv-viewer-nav', (el) => {

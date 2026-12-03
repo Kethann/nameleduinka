@@ -1,5 +1,17 @@
 # Poster AR
 
+## Publish with R2
+
+Open `/creator` and sign in with the allowed Cloudflare Access email. Add the target picture and videos/photos, arrange the experience, then choose **Finalize experience → Publish finalized project**. Finalize is browser-local; Publish sends the finalized media and settings to the private `arx-media` bucket and makes that experience publicly viewable. No ZIP or redeploy is needed per project. On another phone, open `/`, scan or upload the target picture, wait for **Experience it**, then open it.
+
+Use **Update published project** after correcting and finalizing the same project. **Remove online project** removes the public copy; **Delete project** removes only the browser-local copy. Both ask for confirmation. ZIP export remains under **Offline backup** and is optional. Cloud storage is not an automatic backup of unsaved editing.
+
+The library allows 10 public projects, 24 MiB per media file and 48 MiB per project. Gifts are not published through this public library. One previous revision is retained during updates. Abandoned uploads older than a day are cleaned in bounded batches on subsequent publish/removal operations. R2 free usage is shared across the account, not a hard spending cap. Do not upload confidential media to a public experience.
+
+`wrangler.jsonc` binds R2 and configures the public Access Team domain/AUD and owner email. Every creator API request verifies the signed Access JWT, expected audience/issuer/expiry and owner email; write requests also require a same-origin Origin header. Missing configuration refuses publishing. No passwords, API tokens or OTPs belong in the repository.
+
+Run `npm run test:cloud` after building for isolated signed-identity/browser publishing, independent viewer matching, update and removal checks. It uses in-memory storage, not the live bucket. Run the normal full `npm run check` too. After deploying, `node scripts/deployment-smoke.mjs` verifies public content and Access redirects; it does not impersonate the owner or mutate live projects.
+
 A web-only platform where a printed poster triggers a video with sound. Layers, 3D particles and wet-paint effects come to life around the poster, then the viewer can open a 3D room of media around them. There is no app to install and no QR code.
 
 Everything runs on free, open-source tools. There is no per-view fee and no required paid service. See [Costs and licences](#costs-and-licences).
@@ -8,9 +20,9 @@ Everything runs on free, open-source tools. There is no per-view fee and no requ
 
 ### Gallery scanner (homepage)
 
-The homepage (`#/`) is the normal viewer: **Scan picture → Use camera → Experience it**, plus Play/Pause and Replay. It has no uploads, file-drop editing, VFX Director, palette analysis or timeline editor. Camera matching finds published pictures and ready drafts saved on this device.
+The homepage (`/`) is the public viewer: **Scan image** or the upload-picture icon, then **Experience it** after matching and loading. Upload here only matches a target; it does not create content. The viewer has no VFX Director or editing tools. Matching includes published R2 experiences, bundled samples and ready drafts on this device.
 
-**Creator portal** opens the existing picture/video editor at `#/editor`. Its **Gallery & VFX tools** link opens `#/editor/gallery`, where artwork/video/photo uploads, wall writing, effect settings, palette analysis and timeline editing live. Creator also retains uploaded-picture matching under **Scan / Upload** for testing. Both recognition paths use MindAR features, not filenames or colour similarity. These are separate interfaces, not account-based access control.
+**Creator portal** at `/creator` opens the Gallery/VFX workspace for target pictures, video/photo layers, wall writing, effects and placement controls. Production creator pages and APIs require Cloudflare Access email sign-in; public viewing does not. Both recognition paths use MindAR features, not filenames or colour similarity.
 
 **Finalize experience** saves the gallery artwork, up to four video clips, optional photo layers, playback mode, wall message, effects and default viewing mode as one scanner-ready draft. It compiles the actual fitted scan picture and validates every saved media file before committing to IndexedDB. The preview-only demo reel cannot be finalized; add a main video. **Open finalized scan picture** is the image to print or show on another screen. **Reopen saved gallery** restores the finalized version; finalize again to update that same experience. Unfinalized edits are not sent to viewers. Local finalized corrections take precedence over the sample content when matching. In Creator, **Download content pack** includes these settings and all media for deployment; saving locally does not publish to other devices.
 

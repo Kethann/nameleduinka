@@ -3,6 +3,7 @@ import type { PreparedGalleryExperience } from '../../content/prepareGalleryExpe
 import { prepareGalleryExperience } from '../../content/prepareGalleryExperience';
 import { deleteDraft, draftsToManifest, getDraft, listDrafts, type Draft } from '../../content/drafts';
 import { buildContentPack } from '../../content/exportPack';
+import { CloudPublishing } from './components/CloudPublishing';
 import { EditHistory } from '../../content/editHistory';
 import { finalizeGallery } from '../../content/finalizeGallery';
 import type { GalleryViewMode } from '../../content/gallerySettings';
@@ -373,7 +374,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
       setProjectSelection(draft.id);
       setSavedDrafts((prev) => [...prev.filter((d) => d.id !== draft.id), draft]);
-      setHasChanges(false); setSaveMessage('Finalized on this device. Download a content pack to publish on other devices.');
+      setHasChanges(false); setSaveMessage('Finalized on this device. Use Publish online to make it available on other devices.');
     } catch (error) { setSaveMessage(error instanceof Error ? error.message : 'Could not save. Try again.'); }
     finally { setSaving(false); }
   };
@@ -534,9 +535,10 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
           </select></label>}
           <button type="button" className="lpv-btn-wide lpv-delete-project" disabled={saving || !projectSelection} onClick={() => { void removeProject(); }}>Delete project</button>
           <small>{projectSelection ? 'Deletes the selected saved project from this browser only. Confirmation required; deletion cannot be undone.' : 'Choose a saved project above to delete it. Finalize a new project to save it first.'}</small>
-          <button type="button" className="lpv-btn-wide" disabled={saving || !savedDrafts.length} onClick={() => { void exportProjects(); }}>Download content pack</button>
+          <CloudPublishing draft={!hasChanges ? savedDrafts.find((d) => d.id === savedId) : undefined} disabled={saving} onBusy={setSaving} />
+          <details><summary>Offline backup</summary><button type="button" className="lpv-btn-wide" disabled={saving || !savedDrafts.length} onClick={() => { void exportProjects(); }}>Download content pack</button></details>
           <button type="button" className="lpv-btn-wide" disabled={saving} onClick={openScanner}>Test saved picture</button>
-          <small>Finalize saves in this browser. Download and deploy a content pack to publish. Camera uses live surroundings; Hand uses the simulated room.</small>
+          <small>Finalize saves in this browser. Publish online shares it across devices. Camera uses live surroundings; Hand uses the simulated room.</small>
           <small>Undo restores settings and text, not media changes or deleted projects.</small>
         </section>
       </VfxDirectorPanel>}

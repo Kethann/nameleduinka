@@ -7,6 +7,7 @@ import puppeteer from 'puppeteer-core';
 import { findChrome } from './chrome.mjs';
 
 const base = new URL(process.env.DEPLOY_URL || 'https://arx.kethanartzz.workers.dev/');
+const accessProtected = process.env.EXPECT_ACCESS !== '0';
 assert.equal(base.protocol, 'https:', 'Live smoke checks require HTTPS');
 const get = async (pathname) => {
   const response = await fetch(new URL(pathname, base));
@@ -16,11 +17,21 @@ const get = async (pathname) => {
 const localIndex = fs.readFileSync('dist/index.html', 'utf8');
 const assetPaths = [...localIndex.matchAll(/(?:src|href)="\.\/(assets\/[^" ]+)"/g)].map((match) => match[1]);
 assert(assetPaths.length >= 2);
-for (const route of ['/', '/creator', '/creator/gallery', '/cretor']) {
+for (const route of accessProtected ? ['/'] : ['/', '/creator', '/creator/gallery', '/cretor']) {
   const response = await get(route);
   assert.equal(new URL(response.url).pathname, route === '/cretor' ? '/creator' : route, `${route} must retain its intended route`);
   const html = await response.text();
   for (const asset of assetPaths) assert(html.includes(asset), `${route} must serve the current build`);
+}
+if (accessProtected) {
+  for (const route of ['/creator', '/creator/gallery', '/creator/api/projects']) {
+    const response = await fetch(new URL(route, base), { redirect: 'manual' });
+    assert.equal(response.status, 302, `Access sign-in required for ${route}`);
+    assert.equal(new URL(response.headers.get('location')).hostname, 'misty-hat-c167.cloudflareaccess.com');
+  }
+  const library = await (await get('/api/library')).json();
+  assert.equal(library.version, 1); assert(Array.isArray(library.projects));
+  console.log('PASS: public library is readable; creator pages and publishing API require Cloudflare Access');
 }
 for (const asset of assetPaths) {
   const actual = Buffer.from(await (await get(`/${asset}`)).arrayBuffer());
@@ -64,7 +75,7 @@ try {
   assert.equal(await page.$('canvas'), null);
   console.log('PASS: live compact welcome, scan/cancel, actual uploaded-image match, readiness gate, experience entry and Home cleanup');
   await page.setViewport({ width: 1440, height: 900 });
-  for (const route of ['/creator', '/creator/gallery']) {
+  for (const route of accessProtected ? [] : ['/creator', '/creator/gallery']) {
     await page.goto(new URL(route, base).href, { waitUntil: 'networkidle0' });
     await page.waitForSelector('.lpv-empty-stage');
     await page.reload({ waitUntil: 'networkidle0' });
@@ -75,9 +86,9 @@ try {
     assert.equal(await page.$eval('[aria-label="Default view mode"]', (el) => el.value), 'camera');
     assert(await page.$eval('button::-p-text(Delete project)', (el) => el.disabled));
   }
-  await page.screenshot({ path: '.e2e/deployment-creator-desktop.png' });
+  if (!accessProtected) await page.screenshot({ path: '.e2e/deployment-creator-desktop.png' });
   assert.deepEqual(errors, []);
-  console.log('PASS: both live creator routes/reloads, Undo, guarded project deletion and no browser console errors');
+  console.log(accessProtected ? 'PASS: live public viewer has no browser console errors; creator protection verified separately' : 'PASS: both live creator routes/reloads, Undo, guarded project deletion and no browser console errors');
 } catch (error) {
   console.error(JSON.stringify({ url: page?.url(), errors, text: await page?.evaluate(() => document.body.innerText.slice(0, 1500)).catch(() => '') }));
   await page?.screenshot({ path: '.e2e/deployment-failure.png' }).catch(() => {});
