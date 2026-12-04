@@ -26,7 +26,8 @@ let mindModule: Promise<typeof import('mind-ar/dist/mindar-image.prod.js')> | nu
 
 /** MindAR is ~2 MB; load it only when scanning or compiling starts. */
 export function loadMind() {
-  mindModule ??= import('mind-ar/dist/mindar-image.prod.js');
+  // A failed load is not cached, so a later try (or the reload after a deploy) can succeed.
+  mindModule ??= import('mind-ar/dist/mindar-image.prod.js').catch((error: unknown) => { mindModule = null; throw error; });
   return mindModule;
 }
 
