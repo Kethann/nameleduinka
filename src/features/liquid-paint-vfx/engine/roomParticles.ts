@@ -32,7 +32,7 @@ export class RoomParticles {
       // speed, phase, size, palette pick
       rand.set([rnd(i * 7 + 11), rnd(i * 7 + 12), rnd(i * 7 + 13), rnd(i * 7 + 14)], i * 4);
       // gatherer (0/1), which layer (0..1), where on its edge (0..1)
-      role.set([rnd(i * 5 + 21) < 0.46 ? 1 : 0, rnd(i * 5 + 22), rnd(i * 5 + 23)], i * 3);
+      role.set([rnd(i * 5 + 21) < 0.5 ? 1 : 0, rnd(i * 5 + 22), rnd(i * 5 + 23)], i * 3);
     }
     geo.setAttribute('position', new THREE.BufferAttribute(base, 3));
     geo.setAttribute('aRand', new THREE.BufferAttribute(rand, 4));
@@ -99,7 +99,9 @@ export class RoomParticles {
         vec3 artPoint(vec2 uv, float t, out vec3 artCol) {
           vec3 art = texture2D(uArt, uv).rgb;
           float lum = dot(art, vec3(0.2126, 0.7152, 0.0722));
-          float depth = uDepthOn > 0.5 ? texture2D(uDepth, vec2(uv.x, 1.0 - uv.y)).r * 0.5 : lum * 0.22;
+          // The depth map covers the picture itself (inside uArtRect), rows from the top.
+          vec2 duv = (uv - uArtRect.xy) / max(uArtRect.zw - uArtRect.xy, vec2(0.001));
+          float depth = uDepthOn > 0.5 ? texture2D(uDepth, vec2(duv.x, 1.0 - duv.y)).r * 0.5 : lum * 0.22;
           artCol = art * 1.2 + 0.04;
           return (uArtMatrix * vec4((uv - 0.5) * uArtSize, 0.03 + depth + sin(t) * 0.008, 1.0)).xyz;
         }
@@ -180,7 +182,7 @@ export class RoomParticles {
           vBokeh = near;
           float twinkle = 0.7 + 0.3 * sin(uTime * (1.0 + aRand.x * 2.5) + aRand.y * 30.0);
           float tooClose = bokehOne > 0.5 ? smoothstep(0.15, 0.4, depth) : smoothstep(0.3, 0.8, depth);
-          float freeDim = mix(0.55, 1.0, gatherAmt); // drifting ones are quieter than the gathered ones
+          float freeDim = mix(0.8, 1.0, gatherAmt); // drifting ones are quieter than the gathered ones
           vAlpha = uAmount * wrapFade * twinkle * tooClose * freeDim * mix(1.0, 0.2, near) * step(0.0, depth);
           vColor = col;
         }
@@ -193,12 +195,13 @@ export class RoomParticles {
           vec2 c = gl_PointCoord * 2.0 - 1.0;
           float r = length(c);
           if (r > 1.0 || vAlpha < 0.002) discard;
-          float spark = exp(-r * r * 6.0) + smoothstep(0.3, 0.0, r) * 0.6;
+          // A crisp bright point with a short glow: clear, not blurry.
+          float spark = exp(-r * r * 10.0) * 0.8 + smoothstep(0.28, 0.0, r) * 0.9;
           // Bokeh: an even disc with a slightly brighter rim and a soft edge, like an out-of-focus light.
           float disc = smoothstep(1.0, 0.82, r) * (0.55 + 0.45 * smoothstep(0.55, 0.92, r));
           float shape = mix(spark, disc, vBokeh);
-          // A warm white heart keeps the tiny ones glowing even in dark colours.
-          vec3 col = vColor * 1.25 + vec3(0.09, 0.07, 0.04) * (1.0 - vBokeh) * smoothstep(0.35, 0.0, r);
+          // A brighter heart in the particle's own colour (no added tint), so each keeps its palette colour.
+          vec3 col = vColor * (1.2 + 0.5 * (1.0 - vBokeh) * smoothstep(0.35, 0.0, r));
           gl_FragColor = vec4(col, shape * vAlpha);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>

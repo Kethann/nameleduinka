@@ -153,14 +153,25 @@ export function VfxDirectorPanel({
   const stepRef: Record<Step, RefObject<HTMLElement | null>> = { picture: targetStepRef, layers: mediaStepRef, look: lookStepRef, save: saveStepRef };
   // Tabs never take focus on press (see onMouseDown), so the step keeps it.
   // If the browser was mid-layout (rotation, resize) the focus can be dropped, so check and retry briefly.
-  const revealStep = (element: HTMLElement | null, tries = 12) => {
+  const revealStep = (element: HTMLElement | null, tries = 25) => {
     if (!element?.isConnected) return;
-    // A slow phone can still be showing the old step or handling the tap: keep trying for about a second.
+    // A slow phone can still be showing the old step or handling the tap: keep trying for about two seconds.
     const retry = () => { if (tries > 0) window.setTimeout(() => revealStep(element, tries - 1), 80); };
     if (element.hidden) { retry(); return; }
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'start', behavior: 'instant' });
-    if (document.activeElement !== element) retry();
+    if (document.activeElement !== element) { retry(); return; }
+    // A late tap (or a re-render) can drop focus back to the page for a moment after the step opens.
+    // For a short while, if focus falls to nothing, put it back on the step (never steal it from a control).
+    const keep = (e: FocusEvent) => {
+      if (e.relatedTarget) return;
+      window.setTimeout(() => {
+        const now = document.activeElement;
+        if (element.isConnected && !element.hidden && (!now || now === document.body)) element.focus({ preventScroll: true });
+      }, 0);
+    };
+    element.addEventListener('focusout', keep);
+    window.setTimeout(() => element.removeEventListener('focusout', keep), 1800);
   };
   const goTo = (next: Step) => {
     // The step already shown does not re-render, so move focus to it straight away.
@@ -400,6 +411,8 @@ export function VfxDirectorPanel({
             {isPicture && <>
               <label className="lpv-check"><input type="checkbox" checked={settings.dimRoomDuringVideo}
                 onChange={(e) => onChangeSettings({ dimRoomDuringVideo: e.target.checked })} /><span>Dim the room while layers play</span></label>
+              <SliderField label="Room lights (Hand view)" value={settings.roomLights ?? 0.3} min={0.05} max={1} step={0.01}
+                onChange={(v) => onChangeSettings({ roomLights: v })} />
               <div className="lpv-field-label">Room wall</div>
               <div className="lpv-chip-row">
                 {([['plaster', 'Light'], ['concrete', 'Concrete'], ['dark-museum', 'Dark']] as Array<[WallStyle, string]>).map(([id, label]) => (
@@ -501,7 +514,7 @@ export function VfxDirectorPanel({
   );
 }
 
-function SliderField({ label, value, min, max, step, onChange }: {
+export function SliderField({ label, value, min, max, step, onChange }: {
   label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void;
 }) {
   const id = useId();

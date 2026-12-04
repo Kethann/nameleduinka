@@ -1516,3 +1516,8 @@
 .lpv-playback-bar .lpv-btn-action { display: inline-flex; align-items: center; }
 .lpv-playback-bar .lpv-btn-icon { display: inline-flex; align-items: center; justify-content: center; }
 .lpv-playback-bar .lpv-btn-icon .lpv-icon, .lpv-viewer-playback .lpv-icon { flex: none; }
+
+/* Save step: the creator's own sound track. */
+.lpv-sound-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lpv-sound-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; }
+.lpv-sound-row .lpv-chip { flex: 0 0 auto; }

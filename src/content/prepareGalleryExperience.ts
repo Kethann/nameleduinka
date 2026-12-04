@@ -8,6 +8,10 @@ export interface PreparedGalleryExperience {
   texts: GalleryText[];
   /** Pictures hung in the room by the decoration. */
   decor: { id: string; name: string; url: string; image: HTMLImageElement }[];
+  /** The creator's own sound track, if any. */
+  audio: { id: string; name: string; url: string }[];
+  /** URL of the picture's saved depth map, or null (depth is then guessed from brightness). */
+  depthMap: string | null;
   /** Set by the scanner: the compiled scan targets and this picture's index, for live tracking in Camera view. */
   tracking?: { targets: ArrayBuffer; index: number };
 }
@@ -74,7 +78,15 @@ export async function prepareGalleryExperience(poster: Poster, signal: AbortSign
       const url = await fetchMedia(item.src);
       decor.push({ id: `${poster.id}-decor-${index}`, name: item.name, url, image: await decodeImage(url) });
     }
+    const audio = [];
+    for (const [index, item] of (poster.gallery?.audio ?? []).entries()) {
+      // A sound that cannot be fetched only loses the sound, never the experience.
+      try { audio.push({ id: `${poster.id}-sound-${index}`, name: item.name, url: await fetchMedia(item.src) }); } catch { /* play without it */ }
+    }
+    let depthMap: string | null = null;
+    // Like the sound: a missing depth picture only means depth is guessed from brightness.
+    for (const item of (poster.gallery?.depthMap ?? []).slice(0, 1)) { try { depthMap = await fetchMedia(item.src); } catch { /* guess */ } }
     signal.throwIfAborted();
-    return { poster, image: imageUrl, clips, photos, texts: poster.gallery?.texts ?? [], decor, release };
+    return { poster, image: imageUrl, clips, photos, texts: poster.gallery?.texts ?? [], decor, audio, depthMap, release };
   } catch (error) { release(); throw error; }
 }

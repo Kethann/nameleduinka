@@ -21,6 +21,10 @@ export interface GallerySnapshot {
   texts: GalleryText[];
   /** Pictures the room decoration may use; only the ones in use are saved. */
   decor?: Media[];
+  /** The creator's own sound track (one). */
+  audio?: Media[];
+  /** Measure the picture's depth with the on-device model (default yes). */
+  measureDepth?: boolean;
 }
 
 /** Compile and save an independent, scanner-ready experience; never partially save. */
@@ -48,8 +52,11 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
         'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogv',
         'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
         'image/avif': 'avif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
+        'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac',
+        'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/webm': 'ogg',
       };
-      const ext = extensions[blob.type.split(';')[0]!] ?? (kind === 'clip' ? 'mp4' : 'png');
+      const fromName = /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.exec(item.name)?.[1]?.toLowerCase();
+      const ext = extensions[blob.type.split(';')[0]!] ?? (kind === 'clip' ? 'mp4' : kind === 'sound' ? fromName ?? 'mp3' : 'png');
       const src = `${id}/${kind}-${index}.${ext}`;
       files[src] = blob; result.push({ src, name: item.name.slice(0, 200) });
     }
@@ -59,12 +66,27 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   const photos = await copy(snapshot.photos, 'photo');
   const room = compactDecor(snapshot.settings.roomDecor ?? [], snapshot.decor ?? []);
   const decor = await copy(room.images, 'decor');
+  const audio = await copy((snapshot.audio ?? []).slice(0, 1), 'sound');
+  // Real depth of the picture, measured once here (free on-device model) so viewers never run the model.
+  // Optional: if it cannot be measured (offline, old device) the particles guess depth from brightness.
+  const depthMap: { src: string; name: string }[] = [];
+  if (snapshot.measureDepth !== false) {
+    try {
+      progress(1);
+      const { estimateDepth } = await import('../analysis/depth');
+      // Never let a slow first download hold up saving for long.
+      const depth = await Promise.race([estimateDepth(snapshot.artwork),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('depth timeout')), 90000))]);
+      const src = `${id}/depth.png`;
+      files[src] = depth.png; depthMap.push({ src, name: 'depth.png' });
+    } catch { /* keep the brightness guess */ }
+  }
   const settings = { ...snapshot.settings, roomDecor: room.decor };
   const poster = posterSchema.parse({
     id, title: snapshot.title.trim(), image: imagePath, aspect: snapshot.aspect ?? 1.25,
     // The first clip doubles as the legacy AR video; picture/text-only galleries have none.
     video: clips[0] ? { src: clips[0].src } : undefined,
-    gallery: { settings, defaultMode: snapshot.defaultMode, mode: 'mixed', clips, photos, texts: snapshot.texts, decor },
+    gallery: { settings, defaultMode: snapshot.defaultMode, mode: 'mixed', clips, photos, texts: snapshot.texts, decor, audio, depthMap },
   });
   const { data } = await compileTarget(snapshot.artwork, progress);
   const draft: Draft = { id, poster, files, target: data, updatedAt: Date.now() };

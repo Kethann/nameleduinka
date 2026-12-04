@@ -62,7 +62,11 @@ export const gallerySettingsSchema = z.object({
   /** Glowing particles drifting through the room, gathering on the layers' edges (0 = none). */
   roomParticles: range(0, 1).default(0.7),
   /** The experience's own soft sound: an ambient swell and a whoosh as each layer flies out. */
-  effectSound: z.boolean().default(true),
+  effectSound: z.boolean().default(false),
+  /** Hand view: how bright the 3D room's lights are (the picture keeps its own spotlight). */
+  roomLights: range(0.05, 1).default(0.3),
+  /** Volume of the creator's own sound track. */
+  soundVolume: range(0, 1).default(0.8),
   /** See-through "spirit" copies stepping out behind each picture/video layer. */
   spiritEchoes: z.boolean().default(true),
   smokeX: range(-3, 3).default(0), smokeY: range(-2, 2).default(0), smokeZ: range(-2, 2).default(0),

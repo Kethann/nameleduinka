@@ -108,7 +108,7 @@ async function publish(request: Request, env: Env, id: string): Promise<Response
   const poster = parsed.value;
   if (poster.unlisted || poster.gift) throw new Problem('Private gifts cannot be published to the public library.');
   const paths = posterPaths(poster);
-  if (paths.some((p) => !cloudPath(id, p) || !cloudMediaType(p))) throw new Problem('Unsupported media paths or file format. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM or MOV.');
+  if (paths.some((p) => !cloudPath(id, p) || !cloudMediaType(p))) throw new Problem('Unsupported media paths or file format. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM, MOV, MP3, M4A, WAV or OGG.');
   const target = form.get('target');
   if (!(target instanceof Blob) || !target.size || target.size > MAX_CLOUD_TARGET) throw new Problem('Missing or oversized scan target.');
   let mind: { v?: number; dataList?: { targetImage?: { width?: number; height?: number }; matchingData?: unknown[]; trackingData?: unknown[] }[] };

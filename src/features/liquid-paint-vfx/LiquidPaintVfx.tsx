@@ -17,7 +17,7 @@ import { WelcomeArtwork } from './components/WelcomeArtwork';
 import { useGalleryView } from './useGalleryView';
 import { TimelineHud } from './components/TimelineHud';
 import { useIdle } from './components/useIdle';
-import { VfxDirectorPanel } from './components/VfxDirectorPanel';
+import { SliderField, VfxDirectorPanel } from './components/VfxDirectorPanel';
 import { createGalleryVfx, type GalleryVfxController } from './engine/createGalleryVfx';
 import { DEFAULT_VFX_SETTINGS, type PhotoFrame, type TextLayer, type VideoClip, type VfxHudState, type VfxSettings } from './types';
 import './liquidPaintVfx.css';
@@ -113,6 +113,11 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const [videoClips, setVideoClips] = useState<VideoClip[]>([]);
   const [textLayers, setTextLayers] = useState<TextLayer[]>([]);
   const [decorFrames, setDecorFrames] = useState<PhotoFrame[]>([]);
+  // The creator's own sound track, added in the Save step and saved with the project.
+  const soundRef = useRef<{ url: string; name: string } | null>(null);
+  const [sound, setSound] = useState<{ url: string; name: string } | null>(null);
+  const soundInputRef = useRef<HTMLInputElement>(null);
+  const depthUrlRef = useRef<string | null>(null);
   /** Which room decoration is being edited, shared by the panel and the 3D view. */
   const [decorSelected, setDecorSelected] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -183,6 +188,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       videoClipsRef.current = [];
       for (const df of decorFramesRef.current) URL.revokeObjectURL(df.url);
       decorFramesRef.current = [];
+      if (soundRef.current) URL.revokeObjectURL(soundRef.current.url);
+      soundRef.current = null;
     };
   }, []);
 
@@ -196,6 +203,22 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     setSettings(merged);
     controllerRef.current?.updateSettings(next);
   }, [recordEdit]);
+
+  const applySound = useCallback((next: { url: string; name: string } | null, owned = true) => {
+    const old = soundRef.current;
+    if (old && old.url !== next?.url && owned) URL.revokeObjectURL(old.url);
+    soundRef.current = next; setSound(next);
+    controllerRef.current?.setSoundtrack(next?.url ?? null);
+  }, []);
+  const handleAddSound = useCallback((file: File) => {
+    const name = file.name || 'Sound';
+    if (!(file.type.startsWith('audio/') || /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.test(name))) { showToast('Choose a sound file (MP3, M4A, WAV or OGG).'); return; }
+    if (file.size > 95 * 1024 * 1024) { showToast('That sound is larger than 95 MB. Choose a smaller file.'); return; }
+    recordEdit('sound');
+    applySound({ url: URL.createObjectURL(file), name: name.slice(0, 200) });
+    setHasChanges(true);
+    showToast('Sound added. It plays with the layers and follows Pause and Play.');
+  }, [recordEdit, showToast, applySound]);
 
   /** One click: a framed picture or a borderless PNG goes straight onto the wall. */
   const handleAddDecorPicture = useCallback(async (file: File, kind: 'frame' | 'cutout') => {
@@ -450,6 +473,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     const texts = ready.texts.map((t, i) => ({ ...t, id: `text-${ready.poster.id}-${i}` }));
     controller.setTexts(texts);
     controller.setDecorImages(ready.decor);
+    controller.setPictureDepth(ready.depthMap ?? null);
+    const savedSound = ready.audio?.[0];
+    applySound(savedSound ? { url: savedSound.url, name: savedSound.name } : null);
     await controller.loadArtworkFromUrl(ready.image);
     await controller.warmUp();
     for (const clip of videoClipsRef.current) URL.revokeObjectURL(clip.url);
@@ -475,7 +501,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     await view.choose(ready.poster.gallery?.defaultMode ?? 'camera');
     setHasChanges(false);
     showToast(`Experience: ${ready.poster.title}`);
-  }, [creator, showToast, view.choose]);
+  }, [creator, showToast, view.choose, applySound]);
 
   const finalize = async () => {
     const controller = controllerRef.current;
@@ -492,8 +518,16 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         clips: [...videoClipsRef.current], photos: [...photoFramesRef.current],
         texts: textLayersRef.current.map(({ text, style, color, reveal }) => ({ text, style, color, reveal: reveal ?? 'write' })),
         decor: [...decorFramesRef.current],
+        audio: soundRef.current ? [{ ...soundRef.current }] : [],
+        // Automated test browsers skip the model download; everyone else gets real depth.
+        measureDepth: !navigator.webdriver,
       }, (p) => setSaveMessage(`Preparing scan picture… ${Math.round(p)}%`));
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
+      // The depth measured while saving shapes the particles right away.
+      const depthFile = draft.poster.gallery?.depthMap?.[0] ? draft.files[draft.poster.gallery.depthMap[0].src] : undefined;
+      if (depthUrlRef.current) URL.revokeObjectURL(depthUrlRef.current);
+      depthUrlRef.current = depthFile ? URL.createObjectURL(depthFile) : null;
+      controllerRef.current?.setPictureDepth(depthUrlRef.current);
       setProjectSelection(draft.id);
       setSavedDrafts((prev) => [...prev.filter((d) => d.id !== draft.id), draft]);
       setHasChanges(false); setSaveMessage('Finalized on this device. Use Publish online to make it available on other devices.');
@@ -638,6 +672,18 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
               recordEdit('title'); editState.current = { ...editState.current, title: event.target.value };
               setTitle(event.target.value); setHasChanges(true);
             }} /></label>
+          <div className="lpv-field-label">Your sound</div>
+          <input ref={soundInputRef} aria-label="Add your sound" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus" hidden
+            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) handleAddSound(f); }} />
+          {sound ? <div className="lpv-sound-row">
+            <span className="lpv-sound-name" title={sound.name}>♪ {sound.name}</span>
+            <button type="button" className="lpv-chip" disabled={saving} onClick={() => soundInputRef.current?.click()}>Change</button>
+            <button type="button" className="lpv-chip" aria-label="Remove sound" disabled={saving}
+              onClick={() => { recordEdit('sound'); applySound(null); setHasChanges(true); }}>×</button>
+          </div> : <button type="button" className="lpv-btn-wide" disabled={saving} onClick={() => soundInputRef.current?.click()}>Add music or sound</button>}
+          {sound && <SliderField label="Sound volume" value={settings.soundVolume ?? 0.8} min={0} max={1} step={0.01}
+            onChange={(v) => handleChangeSettings({ soundVolume: v })} />}
+          <small className="lpv-hint">Plays with the layers, pauses with Pause, starts again on Replay.</small>
           <label>Start viewers in<select aria-label="Default view mode" value={defaultMode} disabled={saving}
             onChange={(event) => {
               recordEdit('defaultMode'); const mode = event.target.value as GalleryViewMode;

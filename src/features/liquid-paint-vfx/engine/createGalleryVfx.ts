@@ -23,7 +23,7 @@ import {
 } from './artworkAnalyzer';
 import { MediaDepthQueue, type LayerFrame } from './mediaQueue';
 import { RoomParticles } from './roomParticles';
-import { AmbientSound } from './ambientSound';
+import { AmbientSound, Soundtrack } from './ambientSound';
 import { deviceQuaternion, screenAngle } from '../../../room/orientation';
 import { cameraNearLimit, levelMap, OneEuroVec3, poseMap, tiltDegrees } from './sensorFusion';
 import { WallMessage } from './wallMessage';
@@ -233,6 +233,10 @@ export interface GalleryVfxController {
   setTexts: (texts: GalleryText[]) => void;
   /** Pictures used by the room decoration (frames and borderless cut-outs), by index. */
   setDecorImages: (frames: PhotoFrame[]) => void;
+  /** The creator's own sound track (a blob or file URL), or null for none. */
+  setSoundtrack: (url: string | null) => void;
+  /** The picture's saved depth map (white = near), or null to guess depth from brightness. */
+  setPictureDepth: (url: string | null) => void;
   /** Creator only: lets decoration be dragged, pinched and turned in the 3D view. Null turns it off. */
   setDecorEditing: (handlers: DecorEditHandlers | null) => void;
   useDemoReel: () => void;
@@ -874,7 +878,7 @@ export function createGalleryVfx(
   scene.add(mediaQueue.group, mediaQueue.overlay);
 
   // Room particles: drift around the room in real depth, gather on the layers, settle into the picture.
-  const roomParticles = new RoomParticles(LOW_TIER ? 900 : 2600);
+  const roomParticles = new RoomParticles(LOW_TIER ? 1400 : 4200);
   scene.add(roomParticles.points);
   const particleFrames: LayerFrame[] = [];
   const particlePalette = Array.from({ length: 6 }, () => new THREE.Color());
@@ -884,35 +888,27 @@ export function createGalleryVfx(
   const glPoint = (renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE) as Float32Array | null)?.[1] ?? 64;
   let particleClock = 0;
   const sound = new AmbientSound();
-  sound.setEnabled(settings.effectSound ?? true);
+  sound.setEnabled(settings.effectSound ?? false);
+  const soundtrack = new Soundtrack();
   let flightsHeard = -1;
-  // Real depth of the picture from the free on-device depth model (Depth Anything V2 Small, cached by
-  // the browser after one download; the picture never leaves the device). Phones on the low tier keep
-  // the brightness guess, so they stay smooth.
+  // Real depth of the picture: a depth map measured once when the project was saved (free on-device
+  // model, see finalizeGallery). Without one, the particles guess depth from brightness.
   let depthGeneration = 0;
   let disposed = false;
-  const refreshDepth = (real: boolean) => {
+  const setPictureDepth = (url: string | null) => {
     const generation = ++depthGeneration;
     const old = roomParticles.depthTexture;
     roomParticles.setDepth(null);
     old?.dispose();
-    const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    // Data saver or a slow network: keep the brightness guess rather than download the model.
-    if (!real || LOW_TIER || net?.saveData || /(^|-)2g|3g/.test(net?.effectiveType ?? '')) return;
-    // Wait a moment, so the model never competes with the first seconds of tracking and play.
-    window.setTimeout(() => { if (generation === depthGeneration && !disposed) artCanvas.toBlob((blob) => {
-      if (!blob || generation !== depthGeneration) return;
-      void import('../../../analysis/depth').then(({ estimateDepth }) => estimateDepth(blob)).then((depth) => {
-        if (generation !== depthGeneration || disposed) return;
-        const data = new Uint8Array(depth.width * depth.height * 4);
-        for (let i = 0; i < depth.values.length; i++) { const v = Math.round(depth.values[i]! * 255); data[i * 4] = v; data[i * 4 + 1] = v; data[i * 4 + 2] = v; data[i * 4 + 3] = 255; }
-        const tex = new THREE.DataTexture(data, depth.width, depth.height, THREE.RGBAFormat);
-        tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        roomParticles.setDepth(tex);
-        container.dataset.pictureDepth = 'model';
-      }).catch(() => { container.dataset.pictureDepth = 'brightness'; });
-    }, 'image/jpeg', 0.9); }, 1500);
+    container.dataset.pictureDepth = 'brightness';
+    if (!url) return;
+    new THREE.TextureLoader().load(url, (tex) => {
+      if (generation !== depthGeneration || disposed) { tex.dispose(); return; }
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.flipY = false; // rows from the top, as the shader reads them
+      roomParticles.setDepth(tex);
+      container.dataset.pictureDepth = 'model';
+    }, undefined, () => { /* keep the brightness guess */ });
   };
 
   // Timeline & State
@@ -921,6 +917,7 @@ export function createGalleryVfx(
   let holding = false;
   let activeVideoName: string | null = null;
   let roomDimFactor = 1.0;
+  let pictureLight = 1.0;
   let camTargetPos: THREE.Vector3 | null = null;
   let camTargetLook: THREE.Vector3 | null = null;
   const focusWallMessage = () => {
@@ -1111,16 +1108,25 @@ export function createGalleryVfx(
     // Automatic Cinema Background Dimming
     // Lights go almost out while layers play, like a cinema, and come back as the picture reforms.
     // Only the 3D room dims while layers play; Camera view keeps the real surroundings and lighting as they are.
-    const targetDim = viewMode === 'hand' && queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.04, queueVis) : 1.0;
+    // Hand view: the room's own light level (low by default, like a gallery at night), going almost
+    // black while layers play. The picture keeps its spotlight so it still reads in the dark room.
+    const hand = viewMode === 'hand' && !objectShown;
+    // As the eye sees it: the slider is perceived brightness, so 30% looks dim rather than half lit.
+    const lightsBase = hand ? Math.pow(settings.roomLights ?? 0.3, 2.2) : 1;
+    const playDim = viewMode === 'hand' && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.05, queueVis) : 1.0;
+    const targetDim = lightsBase * playDim;
     roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * 4.5));
+    pictureLight = THREE.MathUtils.lerp(pictureLight, playDim, Math.min(1, dt * 4.5));
 
     const wp = WALL_PRESETS[settings.wallStyle];
     hemiLight.intensity = wp.ambient * roomDimFactor;
     keyLight.intensity = 2.05 * roomDimFactor;
     fillLight.intensity = 0.72 * roomDimFactor;
+    bulbMat.color.setHex(0xffe6ba).multiplyScalar(Math.max(0.25, roomDimFactor));
+    // The picture is lit by its own shader (uRoomDim = pictureLight); the spot only lights the room, so it dims with it.
     spotLight.intensity = 2.4 * roomDimFactor;
     // The image-based light dims too, so the room really goes dark and the eye stays on the layers.
-    scene.environmentIntensity = 0.08 + 0.92 * roomDimFactor;
+    scene.environmentIntensity = 0.03 + 0.97 * roomDimFactor;
     // The room borrows the colour of the layer flying past, so light and media feel like one scene.
     const roomTint = mediaQueue.getHeroTint();
     spotLight.color.copy(SPOT_BASE).lerp(roomTint.color, roomTint.strength * 0.5);
@@ -1142,7 +1148,7 @@ export function createGalleryVfx(
     canvasShaderMat.uniforms.uDrySheen!.value = drySheen;
     // Old packs may retain this debug flag; never show a diagnostic map in an experience.
     canvasShaderMat.uniforms.uInspectLayers!.value = 0.0;
-    canvasShaderMat.uniforms.uRoomDim!.value = roomDimFactor;
+    canvasShaderMat.uniforms.uRoomDim!.value = pictureLight;
     // The scanned picture steps aside while the layers play (unless its own clip plays on it),
     // then absorbs them as it returns. Eased, so it never pops.
     const hideTarget = targetTexture ? 0 : queueVis * 0.97;
@@ -1175,7 +1181,7 @@ export function createGalleryVfx(
     );
     smokeMat.uniforms.uTime!.value = elapsed;
     // Room smoke steps back while layers fly, so the media stays the subject, and borrows their colour.
-    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (1 - queueVis * (settings.targetVideo ? 0.88 : 0.7)) * (viewMode === 'camera' ? 0.4 : 1);
+    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (1 - queueVis * 0.9) * 0.7;
     const heroTint = mediaQueue.getHeroTint();
     smokeMat.uniforms.uMediaTint!.value.copy(heroTint.color);
     smokeMat.uniforms.uMediaTintAmount!.value = heroTint.strength * 0.85;
@@ -1231,8 +1237,11 @@ export function createGalleryVfx(
     particlePalette.forEach((c, i) => {
       const sw = analyzed.palette[i % Math.max(1, analyzed.palette.length)];
       if (sw) c.setRGB(sw.r / 255, sw.g / 255, sw.b / 255, THREE.SRGBColorSpace); else c.setRGB(1, 0.78, 0.45);
-      // Half the free particles lean towards the layer playing now; the rest keep the picture's own colours.
-      c.lerp(heroNow.color, heroNow.strength * (i % 2 ? 0.75 : 0.3));
+      // The picture's own palette, made glowing (same hue, lifted brightness). One in three leans a little
+      // towards the layer playing now; the gathered ones already wear their layer's colours.
+      const m = Math.max(c.r, c.g, c.b);
+      if (m > 0.01 && m < 0.6) c.multiplyScalar(0.6 / m);
+      if (i % 3 === 2) c.lerp(heroNow.color, heroNow.strength * 0.35);
     });
     roomParticles.setPalette(particlePalette);
     canvasMesh.updateWorldMatrix(true, false);
@@ -1244,6 +1253,7 @@ export function createGalleryVfx(
     roomParticles.setFormation(formation);
     // Sound swells with the layers and the formation, rests when paused or held.
     sound.setLevel(playing && !holding ? Math.max(queueVis, formation * 0.8) : 0, settings.unmuteVideo && mediaQueue.getMode() === 'media');
+    soundtrack.sync(playing && !holding && !document.hidden, settings.soundVolume ?? 0.8);
     const flights = mediaQueue.flightsStarted;
     if (flightsHeard >= 0 && flights > flightsHeard && queueVis > 0.3 && playing) sound.whoosh(Math.min(1, queueVis));
     flightsHeard = flights;
@@ -1430,7 +1440,7 @@ export function createGalleryVfx(
         drawProceduralArtwork(artCanvas, next.artworkPreset);
         canvasShaderMat.uniforms.uArtRect!.value.set(0, 0, 1, 1);
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
-        refreshDepth(false);
+        setPictureDepth(null);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
       }
@@ -1481,7 +1491,6 @@ export function createGalleryVfx(
       });
       canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
       analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
-      refreshDepth(true);
       mediaQueue.setPalette(analyzed.palette);
       syncLayerColors();
       progress = 0.0;
@@ -1500,8 +1509,7 @@ export function createGalleryVfx(
         });
         canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
-        refreshDepth(true);
-        mediaQueue.setPalette(analyzed.palette);
+          mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
         progress = 0.0;
         holding = false;
@@ -1558,6 +1566,15 @@ export function createGalleryVfx(
       playing = true;
       mediaQueue.setPlaying(true);
       mediaQueue.restart();
+      soundtrack.restart();
+    },
+
+    setSoundtrack(url: string | null) {
+      soundtrack.set(url);
+    },
+
+    setPictureDepth(url: string | null) {
+      setPictureDepth(url);
     },
 
     seek(p: number) {
@@ -1600,6 +1617,7 @@ export function createGalleryVfx(
       mediaQueue.dispose();
       roomParticles.dispose();
       sound.dispose();
+      soundtrack.dispose();
       wallMessage.dispose();
       window.clearTimeout(wheelTimer);
       renderer.domElement.removeEventListener('pointerdown', onDecorPointerDown, { capture: true });

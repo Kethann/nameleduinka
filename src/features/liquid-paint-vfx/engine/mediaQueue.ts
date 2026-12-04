@@ -678,7 +678,7 @@ export class MediaDepthQueue {
       su.uProgress!.value = p;
       su.uVisibility!.value = visibility;
       // Lighter puffs than before: the room particles now carry much of the smoky edge.
-      su.uAmount!.value = this.smokeBlend * 0.6;
+      su.uAmount!.value = this.smokeBlend * 0.4;
       su.uSeed!.value = hash(slot.segmentId + this.sessionSeed + 3);
       slot.smoke.visible = this.smokeBlend > 0.02;
       slot.smoke.renderOrder = mesh.renderOrder;

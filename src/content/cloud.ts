@@ -37,7 +37,7 @@ export function buildCloudUpload(draft: Draft): FormData {
   let total = draft.target.length;
   for (const path of paths) {
     const file = draft.files[path];
-    if (!cloudPath(draft.id, path) || !cloudMediaType(path)) throw new Error('Unsupported cloud file format. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM or MOV.');
+    if (!cloudPath(draft.id, path) || !cloudMediaType(path)) throw new Error('Unsupported cloud file format. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM, MOV, MP3, M4A, WAV or OGG.');
     if (!file?.size || file.size > MAX_CLOUD_FILE) throw new Error('A media file is empty or bigger than 95 MB.');
     total += file.size;
     form.append(path, file, path.split('/').pop()!);

@@ -122,3 +122,61 @@ export class AmbientSound {
     this.ctx = null; this.master = null;
   }
 }
+
+/**
+ * The creator's own sound track (music or a voice), played with the experience.
+ * It follows Pause/Play exactly, restarts on Replay and loops. Phones only allow sound after a tap,
+ * so the first touch "unlocks" it (play + pause inside the tap), and from then on it plays freely.
+ */
+export class Soundtrack {
+  private audio: HTMLAudioElement | null = null;
+  private unlocked = false;
+  private wantPlay = false;
+  private readonly unlock = () => {
+    this.unlocked = true;
+    const a = this.audio;
+    if (a && a.paused) {
+      // Started and (unless wanted) paused again inside the tap: the browser now trusts this element.
+      void a.play().then(() => { if (!this.wantPlay) a.pause(); }).catch(() => {});
+    }
+  };
+
+  constructor() {
+    if (typeof window === 'undefined') return;
+    for (const type of ['pointerdown', 'keydown'] as const) window.addEventListener(type, this.unlock, { capture: true, passive: true });
+  }
+
+  set(url: string | null): void {
+    if (this.audio?.src === url) return;
+    if (this.audio) { this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); this.audio = null; }
+    if (!url) return;
+    const a = new Audio();
+    a.src = url;
+    a.loop = true;
+    a.preload = 'auto';
+    a.setAttribute('playsinline', '');
+    this.audio = a;
+  }
+
+  get active(): boolean { return !!this.audio; }
+
+  /** Called every frame: play while the experience plays, pause otherwise. */
+  sync(play: boolean, volume: number): void {
+    const a = this.audio;
+    this.wantPlay = play;
+    if (!a) return;
+    const v = Math.max(0, Math.min(1, volume));
+    if (Math.abs(a.volume - v) > 0.01) a.volume = v;
+    if (play && a.paused && this.unlocked) void a.play().catch(() => {});
+    else if (!play && !a.paused) a.pause();
+  }
+
+  restart(): void {
+    if (this.audio) { try { this.audio.currentTime = 0; } catch { /* not seekable yet */ } }
+  }
+
+  dispose(): void {
+    for (const type of ['pointerdown', 'keydown'] as const) window.removeEventListener(type, this.unlock, { capture: true });
+    this.set(null);
+  }
+}

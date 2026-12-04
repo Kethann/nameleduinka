@@ -101,3 +101,22 @@ describe('projects saved before room decoration', () => {
     expect(out.posters[0]!.gallery!.decor).toEqual([]);
   });
 });
+
+describe('the creator\'s own sound track', () => {
+  it('is saved, published and resolved with the project; old projects have none', async () => {
+    const { resolveManifest } = await import('../src/content/schema');
+    const { cloudMediaType, cloudPath } = await import('../src/content/cloudContract');
+    const poster = posterSchema.parse({ id: 'sound-test', title: 'S', image: 'sound-test/picture.png', aspect: 1,
+      gallery: { settings: DEFAULT_VFX_SETTINGS, texts: [{ text: 'Hi', color: '#ffffff' }], audio: [{ src: 'sound-test/sound-0.mp3', name: 'Song.mp3' }] } });
+    expect(posterPaths(poster)).toContain('sound-test/sound-0.mp3');
+    expect(referencedPaths(poster).has('sound-test/sound-0.mp3')).toBe(true);
+    expect(cloudPath('sound-test', 'sound-test/sound-0.mp3')).toBe(true);
+    expect(cloudMediaType('a/sound-0.mp3')).toBe('audio/mpeg');
+    expect(cloudMediaType('a/sound-0.m4a')).toBe('audio/mp4');
+    const out = resolveManifest({ version: 1, targets: 'target.mind', posters: [poster] }, 'https://example.com/m/');
+    expect(out.posters[0]!.gallery!.audio[0]!.src).toBe('https://example.com/m/sound-test/sound-0.mp3');
+    expect(posterSchema.parse({ ...poster, gallery: { ...poster.gallery, audio: undefined } }).gallery!.audio).toEqual([]);
+    expect(posterSchema.safeParse({ ...poster, gallery: { ...poster.gallery, audio: [poster.gallery!.audio[0], poster.gallery!.audio[0]] } }).success).toBe(false);
+    expect(gallerySettingsSchema.parse({ ...DEFAULT_VFX_SETTINGS, soundVolume: undefined, roomLights: undefined }).roomLights).toBe(0.3);
+  });
+});

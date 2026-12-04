@@ -34,7 +34,8 @@ export function posterPaths(p: Poster): string[] {
   return [...new Set([p.image, ...(p.video ? [p.video.src] : []), ...(p.depth ? [p.depth.src] : []),
     ...p.layers.map((l) => l.src), ...p.room.items.map((l) => l.src),
     ...(p.gallery?.clips ?? []).map((l) => l.src), ...(p.gallery?.photos ?? []).map((l) => l.src),
-    ...(p.gallery?.decor ?? []).map((l) => l.src)])];
+    ...(p.gallery?.decor ?? []).map((l) => l.src), ...(p.gallery?.audio ?? []).map((l) => l.src),
+    ...(p.gallery?.depthMap ?? []).map((l) => l.src)])];
 }
 
 /** Cloud projects own every file; external URLs, dot segments and nested paths are not accepted. */
@@ -46,5 +47,6 @@ export function cloudMediaType(path: string): string | undefined {
   const ext = path.split('.').pop()?.toLowerCase();
   return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
     avif: 'image/avif', gif: 'image/gif', mp4: 'video/mp4', m4v: 'video/mp4',
-    webm: 'video/webm', mov: 'video/quicktime' } as Record<string, string>)[ext ?? ''];
+    webm: 'video/webm', mov: 'video/quicktime',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg' } as Record<string, string>)[ext ?? ''];
 }
