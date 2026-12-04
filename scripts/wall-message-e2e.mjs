@@ -28,7 +28,7 @@ try {
   await rendered();
   fs.mkdirSync('.e2e', { recursive: true });
   await page.screenshot({ path: '.e2e/wall-message-desktop.png' });
-  await click('VFX Director');
+  await click('Creator');
   await click('Right of picture');
   await click('Blue ink');
   assert(await page.$eval('button::-p-text(Right of picture)', (el) => el.getAttribute('aria-pressed') === 'true'));
@@ -40,7 +40,7 @@ try {
   await click('View message');
   await rendered();
   await page.screenshot({ path: '.e2e/wall-message-phone.png' });
-  await click('VFX Director');
+  await click('Creator');
   await click('Clear message');
   assert.equal(await page.$eval('#wall-message', (el) => el.value), '');
   assert(await page.$eval('button::-p-text(Clear message)', (el) => el.disabled));

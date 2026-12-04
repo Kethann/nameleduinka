@@ -20,7 +20,7 @@ describe.skipIf(!hasContent)('published content (public/content)', () => {
     if (!r.ok) return;
     const paths = [r.value.targets];
     for (const p of r.value.posters) {
-      paths.push(p.image, p.video.src, ...p.layers.map((l) => l.src), ...p.room.items.map((i) => i.src));
+      paths.push(p.image, p.video!.src, ...p.layers.map((l) => l.src), ...p.room.items.map((i) => i.src));
     }
     const missing = paths.filter((p) => !fs.existsSync(path.join(dir, p)));
     expect(missing).toEqual([]);

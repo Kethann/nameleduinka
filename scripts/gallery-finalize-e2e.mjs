@@ -28,6 +28,8 @@ try {
   await page.setViewport({ width: 390, height: 844 });
   await page.goto(server.resolvedUrls.local[0] + '#/editor/gallery', { waitUntil: 'networkidle0' });
   const click = async (text) => { const button = await page.waitForSelector(`button::-p-text(${text})`); await button.click(); };
+  const selectLayer = (key) => page.click(`[data-layer-key="${key}"]`);
+  const selectedLayer = () => page.$eval('[data-layer-key][aria-pressed="true"]', (el) => el.dataset.layerKey);
   const input = async (label, file) => (await page.$(`input[aria-label="${label}"]`)).uploadFile(path.resolve(file));
   const saved = () => page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('Finalized on this device'), { timeout: 180000 });
   const readDrafts = () => page.evaluate(async () => {
@@ -94,29 +96,30 @@ try {
   await page.click('[aria-label="Play timeline"]');
   await input('Upload photo layers', 'public/demo/photo/picture.jpg');
   await page.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Added 1 photo'));
-  await click('Preview videos');
-  await page.waitForFunction(() => document.querySelector('button[aria-pressed="true"]') &&
-    [...document.querySelectorAll('button[aria-pressed="true"]')].some((el) => el.textContent === 'Preview videos'));
-  await click('Preview photos');
-  await page.waitForFunction(() => [...document.querySelectorAll('button[aria-pressed="true"]')].some((el) => el.textContent === 'Preview photos'));
+  // Regression: adding a picture must not stop or replace the video. Every layer kind plays together.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert(await page.evaluate(() => window.mainClip.getAttribute('src') && !window.mainClip.paused), 'The video keeps playing after a picture is added');
+  assert.equal(await page.$eval('.lpv-canvas-host', (el) => el.dataset.targetVideoActive), 'true');
+  assert.equal(await page.evaluate(() => window.testVideos.filter((video) => video.getAttribute('src')).length), 1);
+  console.log('PASS: videos and pictures play together; adding a picture keeps the video and its single decoder');
   const setSlider = async (label, value) => page.evaluate((label, value) => {
     const row = [...document.querySelectorAll('.lpv-slider')].find((el) => el.querySelector('span')?.textContent === label);
     const input = row.querySelector('input');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, label, value);
-  await page.select('#gallery-layer', 'artwork');
+  await selectLayer('artwork');
   await setSlider('Layer size', 0.95);
   await page.click('[aria-label="Undo edit"]');
   assert.equal(await page.$eval('input[aria-label="Layer size"]', (el) => Number(el.value)), 1);
   assert.equal(await page.$eval('[aria-label="Undo edit"]', (el) => el.disabled), true, 'Media uploads reset earlier edit history');
   await setSlider('Layer size', 0.95);
   console.log('PASS: creator Undo restores default mode, title and layer size; uploads reset history safely');
-  await page.select('#gallery-layer', 'video:0');
+  await selectLayer('video:0');
   assert.equal(await page.$('input[aria-label="Layer left / right"]'), null, 'On-frame video must not show ineffective floating transforms');
   await click('Edit target frame');
-  assert.equal(await page.$eval('#gallery-layer', (el) => el.value), 'artwork');
-  await page.select('#gallery-layer', 'video:0');
+  assert.equal(await selectedLayer(), 'artwork');
+  await selectLayer('video:0');
   await page.click('input[aria-label="Reveal main video inside target frame"]');
   const typeValue = async (label, text, key = 'Enter') => {
     const field = await page.$(`input[aria-label="${label} value"]`);
@@ -135,10 +138,11 @@ try {
   await setSlider('Layer left / right', 0.4);
   await setSlider('Layer rotation', 15);
   await page.click('input[aria-label="Reveal main video inside target frame"]');
-  await page.select('#gallery-layer', 'photo:0');
+  await selectLayer('photo:0');
   await setSlider('Layer up / down', 0.25);
   await setSlider('Layer size', 0.8);
   await setSlider('Layer width', 1.2);
+  await page.$eval('.lpv-stretch', (el) => { el.open = true; });
   await click('Restore proportions');
   assert.equal(await page.$eval('input[aria-label="Layer width"]', (el) => el.value), '1');
   assert.equal(await page.$eval('input[aria-label="Layer size"]', (el) => el.value), '0.8');
@@ -157,12 +161,26 @@ try {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'Every moment matters');
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  // Text layer and drag order (keyboard on the drag handle moves one place).
+  await page.click('.lpv-add-row button:nth-child(3)');
+  await page.type('[aria-label="New text layer"]', 'Every story starts here');
+  await click('Add text layer');
+  await page.waitForFunction(() => document.querySelector('[data-layer-key="text:0"]'));
+  const order = () => page.$$eval('[data-order-key]', (rows) => rows.map((row) => row.dataset.orderKey));
+  assert.deepEqual(await order(), ['video:0', 'photo:0', 'text:0']);
+  await page.focus('[data-order-key="text:0"] .lpv-layer-drag');
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
+  await page.waitForFunction(() => document.querySelector('[data-order-key]')?.dataset.orderKey === 'text:0');
+  assert.deepEqual(await order(), ['text:0', 'video:0', 'photo:0']);
+  console.log('PASS: text layers can be added and layers reordered from the handle');
   await click('Finalize experience'); await saved();
   const first = (await readDrafts())[0];
+  assert.deepEqual(first.poster.gallery.texts, [{ text: 'Every story starts here', style: 'title', color: '#ffffff' }]);
+  assert.deepEqual(first.poster.gallery.settings.layerOrder, ['text:0', 'video:0', 'photo:0']);
   assert.equal(first.poster.title, 'A finalized memory');
   assert.equal(first.poster.gallery.settings.targetVideo, true);
   assert(first.target > 0); assert.equal(first.poster.gallery.settings.wallMessage, 'Every moment matters');
-  assert.equal(first.poster.gallery.mode, 'photos'); assert.equal(first.poster.gallery.defaultMode, 'hand');
+  assert.equal(first.poster.gallery.mode, 'mixed'); assert.equal(first.poster.gallery.defaultMode, 'hand');
   assert.equal(first.files.length, 3);
   assert.equal(first.poster.gallery.settings.smokeEnabled, false);
   assert.equal(first.poster.gallery.settings.artworkPlacement.scale, 0.95);
@@ -181,23 +199,23 @@ try {
   await page.waitForFunction(() => document.querySelector('#wall-message')?.value === 'Every moment matters');
   await page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('Loaded finalized experience'));
   assert.equal(await page.$eval('[aria-label="Experience title"]', (el) => el.value), 'A finalized memory');
-  await page.select('#gallery-layer', 'photo:0');
+  await selectLayer('photo:0');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
     .find((el) => el.querySelector('span')?.textContent === 'Layer up / down').querySelector('input').value), '0.25');
   await page.$eval('.lpv-layer-controls', (el) => el.scrollIntoView());
   await page.waitForSelector('.lpv-toast', { hidden: true });
   await page.screenshot({ path: '.e2e/gallery-layer-controls-phone.png' });
   await input('Upload photo layers', 'public/content/ember-night/poster.png');
-  await page.waitForFunction(() => document.querySelectorAll('#gallery-layer option').length === 4);
-  await page.select('#gallery-layer', 'photo:1');
+  await page.waitForFunction(() => document.querySelectorAll('[data-layer-key]').length === 5);
+  await selectLayer('photo:1');
   await setSlider('Layer rotation', 30);
   await click('Reset selected layer');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
     .find((el) => el.querySelector('span')?.textContent === 'Layer rotation').querySelector('input').value), '0');
   await setSlider('Layer left / right', 0.6);
   await page.click('button[aria-label="Remove picture.jpg"]');
-  await page.waitForFunction(() => document.querySelectorAll('#gallery-layer option').length === 3);
-  await page.select('#gallery-layer', 'photo:0');
+  await page.waitForFunction(() => document.querySelectorAll('[data-layer-key]').length === 4);
+  await selectLayer('photo:0');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
     .find((el) => el.querySelector('span')?.textContent === 'Layer left / right').querySelector('input').value), '0.6');
   await page.$eval('#wall-message', (el) => {

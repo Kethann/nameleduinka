@@ -1,5 +1,8 @@
-import type { GallerySettings } from '../../content/gallerySettings';
+import type { GallerySettings, GalleryText } from '../../content/gallerySettings';
 import { DEFAULT_MEDIA_PLACEMENT } from '../../content/gallerySettings';
+
+/** A text layer in the creator. `id` is session-only; the saved form is GalleryText. */
+export interface TextLayer extends GalleryText { id: string }
 export type ArtworkPreset = 'portrait' | 'crimson' | 'floral';
 export type WallStyle = 'plaster' | 'concrete' | 'dark-museum';
 export type PaintFinish = 'wet-acrylic' | 'oil-impasto' | 'gouache';
@@ -57,8 +60,9 @@ export interface VfxSettings extends GallerySettings {
 
 export const DEFAULT_VFX_SETTINGS: VfxSettings = {
   targetVideo: false,
+  display: 'picture',
   artworkPlacement: { ...DEFAULT_MEDIA_PLACEMENT },
-  videoPlacements: [], photoPlacements: [],
+  videoPlacements: [], photoPlacements: [], textPlacements: [], layerOrder: [],
   smokeEnabled: true, smokeX: 0, smokeY: 0, smokeZ: 0,
   wallMessage: '',
   messageSide: 'left',
@@ -87,7 +91,8 @@ export const DEFAULT_VFX_SETTINGS: VfxSettings = {
   inspectLayers: false,
 };
 
-export type MediaMode = 'demo' | 'video' | 'photos';
+/** 'demo' = preview-only placeholder reel (nothing uploaded); 'media' = the creator's own layers. */
+export type MediaMode = 'demo' | 'media';
 
 export interface VfxHudState {
   progress: number; // 0..1

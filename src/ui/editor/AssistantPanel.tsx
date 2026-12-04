@@ -1,3 +1,4 @@
+import { studioVideo } from '../../content/schema';
 import { useEffect, useRef, useState } from 'react';
 import { applyChanges, posterForAi } from '../../ai/changes';
 import {
@@ -114,9 +115,9 @@ export function AssistantPanel({ poster, files, onApply }: Props) {
 
   /** Analysis and pictures for the AI, computed once per video. */
   async function gatherContext(): Promise<{ analysis: unknown; frames: AiImage[] }> {
-    const video = files[poster.video.src];
+    const video = files[studioVideo(poster).src];
     const image = files[poster.image];
-    const key = `${poster.video.src}|${video?.size}|${poster.image}|${image?.size}`;
+    const key = `${studioVideo(poster).src}|${video?.size}|${poster.image}|${image?.size}`;
     if (context.current?.key === key) return context.current;
     let analysis: unknown = null;
     const frames: AiImage[] = [];

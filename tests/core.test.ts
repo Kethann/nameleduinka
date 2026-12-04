@@ -90,7 +90,7 @@ describe('manifest', () => {
     expect(l.opacity).toBe(1);
     expect(l.motion.preset).toBe('none');
     expect(r.value.posters[0]!.room.items).toEqual([]);
-    expect(r.value.posters[0]!.video.loop).toBe(true);
+    expect(r.value.posters[0]!.video!.loop).toBe(true);
   });
 
   it('blocks script URLs', () => {
@@ -113,7 +113,7 @@ describe('manifest', () => {
     if (!r.ok) throw new Error('parse');
     const m = resolveManifest(r.value, 'https://example.test/app/content/manifest.json');
     expect(m.targets).toBe('https://example.test/app/content/targets.mind');
-    expect(m.posters[0]!.video.src).toBe('https://example.test/app/content/one/video.mp4');
+    expect(m.posters[0]!.video!.src).toBe('https://example.test/app/content/one/video.mp4');
     expect(m.posters[0]!.layers[0]!.src).toBe('https://example.test/app/content/one/l1.png');
   });
 });

@@ -44,7 +44,7 @@ const vibrate = (ms: number) => {
 
 /** What the room shows for a poster. A gift always has its own video in front, with sound. */
 function roomItemsFor(poster: Poster): RoomItem[] {
-  if (!poster.unlisted) return poster.room.items;
+  if (!poster.unlisted || !poster.video) return poster.room.items;
   const giftVideo = roomItemSchema.parse({
     id: 'gift-video',
     kind: 'video',
@@ -177,8 +177,8 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
       mainVideoRef.current = v;
     }
     const mainVideo = v;
-    if (!camera) {
-      const firstVideo = content.manifest.posters[0]!.video.src;
+    const firstVideo = content.manifest.posters.find((p) => p.video)?.video?.src;
+    if (!camera && firstVideo) {
       if (mainVideo.src !== firstVideo) mainVideo.src = firstVideo;
       mainVideo.muted = true;
       mainVideo
@@ -263,7 +263,7 @@ export function Viewer({ giftId }: { giftId?: string } = {}) {
     // Start the room's videos inside this tap so they may play with sound. The
     // poster's own video carries straight on if the room shows it too.
     const main = mainVideoRef.current;
-    const videos = prepareRoomVideos(items, main && origin === 'scanner' ? { src: poster.video.src, video: main } : undefined);
+    const videos = prepareRoomVideos(items, main && origin === 'scanner' && poster.video ? { src: poster.video.src, video: main } : undefined);
     void requestMotionPermission();
     const camera = scannerRef.current?.handOff() ?? null;
     scannerRef.current = null;

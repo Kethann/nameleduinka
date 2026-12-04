@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Manifest, Poster } from '../content/schema';
+import { hasMainVideo, type Manifest, type Poster } from '../content/schema';
 import {
   openBackCamera,
   PARTICLE_BUDGET,
@@ -150,6 +150,8 @@ export class ScannerEngine {
   };
 
   private found(index: number, poster: Poster, anchor: THREE.Group) {
+    // Picture/text-only galleries have no main video to play in live AR; they open in the gallery viewer.
+    if (!hasMainVideo(poster)) return;
     // Only one poster plays at a time.
     if (this.active !== -1 && this.active !== index) this.contents.get(this.active)?.pause();
     this.active = index;

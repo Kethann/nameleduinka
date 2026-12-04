@@ -52,7 +52,12 @@ describe('finalized gallery content', () => {
     delete d.files['gallery-one/photo.jpg'];
     expect(draftProblems(d).join()).toContain('Portrait');
     expect(parsePoster({ ...d.poster, gallery: { ...d.poster.gallery, settings: { ...DEFAULT_VFX_SETTINGS, splashSize: Infinity } } }).ok).toBe(false);
-    expect(parsePoster({ ...d.poster, gallery: { ...d.poster.gallery, photos: [] } }).ok).toBe(false);
+    // Any mix of layers is valid; a gallery with no layer at all is not.
+    expect(parsePoster({ ...d.poster, gallery: { ...d.poster.gallery, photos: [] } }).ok).toBe(true);
+    expect(parsePoster({ ...d.poster, gallery: { ...d.poster.gallery, photos: [], clips: [], texts: [] } }).ok).toBe(false);
+    // Without a video, a gallery needs no main video; an AR poster still does.
+    expect(parsePoster({ ...d.poster, video: undefined, gallery: { ...d.poster.gallery, clips: [] } }).ok).toBe(true);
+    expect(parsePoster({ ...d.poster, video: undefined, gallery: undefined }).ok).toBe(false);
   });
   it('resolves every gallery asset and keeps locally finalized settings and blob ownership', () => {
     const d = draft();
@@ -60,7 +65,7 @@ describe('finalized gallery content', () => {
     expect(resolved.posters[0]!.gallery!.photos[0]!.src).toBe('https://example.test/content/gallery-one/photo.jpg');
     const pack = draftsToManifest([d])!;
     expect(pack.manifest.posters[0]!.gallery!.settings.wallMessage).toBe('A saved memory');
-    expect(pack.manifest.posters[0]!.gallery!.clips[0]!.src).toBe(pack.manifest.posters[0]!.video.src);
+    expect(pack.manifest.posters[0]!.gallery!.clips[0]!.src).toBe(pack.manifest.posters[0]!.video!.src);
     expect(pack.manifest.posters[0]!.gallery!.photos[0]!.src.startsWith('blob:')).toBe(true);
     pack.release();
   });

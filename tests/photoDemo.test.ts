@@ -13,7 +13,7 @@ describe('real photo demo', () => {
     const d = await loadPhotoDemo(new Set(), fetchDemo);
     expect(draftProblems(d)).toEqual([]);
     expect(isPhotoDemo(d)).toBe(true);
-    expect(d.poster.video.entrance?.style).toBe('ink');
+    expect(d.poster.video!.entrance?.style).toBe('ink');
     expect(d.poster.room.items).toHaveLength(2);
     expect(d.poster.depth?.amount).toBe(0.045);
     expect(d.files[d.poster.depth!.src]).toBeInstanceOf(Blob);

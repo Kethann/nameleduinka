@@ -117,7 +117,7 @@ export function posterForAi(p: Poster) {
     id: p.id,
     title: p.title,
     aspect: p.aspect,
-    video: { loop: p.video.loop },
+    video: { loop: p.video?.loop ?? true },
     depth3d: p.depth ? { amount: p.depth.amount } : null,
     layers: p.layers.map(({ src: _src, ...rest }) => rest),
     recipe: p.recipe ?? null,

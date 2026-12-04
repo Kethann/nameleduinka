@@ -73,9 +73,9 @@ describe('publishing gifts', () => {
     expect(gift.ok).toBe(true);
     if (!gift.ok) return;
     const g = gift.value.posters[0]!;
-    expect(g.video.src).toBe('../../gift-secret12345/video.mp4');
+    expect(g.video!.src).toBe('../../gift-secret12345/video.mp4');
     // The relative path resolves to where the media really is in the pack.
-    const resolved = new URL(g.video.src, 'https://x.test/content/gifts/gift-secret12345/manifest.json').pathname;
+    const resolved = new URL(g.video!.src, 'https://x.test/content/gifts/gift-secret12345/manifest.json').pathname;
     expect(resolved).toBe('/content/gift-secret12345/video.mp4');
     expect(files['content/gift-secret12345/video.mp4']).toBeTruthy();
     expect(countTargets(files['content/gifts/gift-secret12345/targets.mind']!)).toBe(1);

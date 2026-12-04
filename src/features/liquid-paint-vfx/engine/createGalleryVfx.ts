@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { pixelRatio } from '../../../lib/device';
-import type { GalleryViewMode } from '../../../content/gallerySettings';
+import { perfTier, pixelRatio } from '../../../lib/device';
+import type { GalleryText, GalleryViewMode } from '../../../content/gallerySettings';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   CameraPreset,
@@ -21,6 +21,7 @@ import {
   type AnalyzedArtwork,
 } from './artworkAnalyzer';
 import { MediaDepthQueue } from './mediaQueue';
+import { deviceQuaternion, screenAngle } from '../../../room/orientation';
 import { WallMessage } from './wallMessage';
 import {
   createCanvasShaderMaterial,
@@ -41,16 +42,20 @@ const ROOM = {
 const CANVAS_W = 2.6;
 const CANVAS_H = 3.25;
 const CANVAS_CENTER_Y = 0.25;
+/** Hand-view backdrop for objects: a plain dark studio, no room. */
+const OBJECT_STUDIO_BG = new THREE.Color(0x0e0d12);
 const CYCLE_DURATION = 24;
 
 // Preserve horizontal breathing room on phones instead of cropping the picture to the viewport.
 const viewFov = (aspect: number) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(44 / 2)) / Math.min(1, aspect)));
 
-const SMOKE_COUNT = 320;
+// Android/low-memory phones get lighter smoke and splatter so the reveal stays smooth.
+const LOW_TIER = typeof navigator !== 'undefined' && perfTier() === 'low';
+const SMOKE_COUNT = LOW_TIER ? 160 : 320;
 const WALL_SPLASH_COUNT = 24;
 const FLOOR_SPLASH_COUNT = 18;
 const SPLASH_COUNT = WALL_SPLASH_COUNT + FLOOR_SPLASH_COUNT; // 42
-const SPLATTER_COUNT = 6000;
+const SPLATTER_COUNT = LOW_TIER ? 2400 : 6000;
 
 const WALL_PRESETS: Record<WallStyle, { color: number; roughness: number; ambient: number; bg: number }> = {
   plaster: { color: 0xe6e1d8, roughness: 0.88, ambient: 0.72, bg: 0xded9d0 },
@@ -205,6 +210,7 @@ export interface GalleryVfxController {
   loadVideoFile: (file: File) => Promise<void>;
   setVideoClips: (clips: VideoClip[]) => Promise<void>;
   setPhotoFrames: (frames: PhotoFrame[]) => void;
+  setTexts: (texts: GalleryText[]) => void;
   useDemoReel: () => void;
   setPlaying: (playing: boolean) => void;
   seek: (progress: number) => void;
@@ -222,7 +228,7 @@ export function createGalleryVfx(
   const settings: VfxSettings = { ...initialSettings };
 
   // 1. Renderer
-  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !LOW_TIER, powerPreference: 'high-performance' });
   renderer.setPixelRatio(pixelRatio());
   renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -240,6 +246,8 @@ export function createGalleryVfx(
 
   const wallPreset = WALL_PRESETS[settings.wallStyle];
   let viewMode: GalleryViewMode = 'hand';
+  let objectShown = false;
+  let pictureHide = 0;
   const background = new THREE.Color(wallPreset.bg);
   const roomFog = new THREE.Fog(wallPreset.bg, 7.0, 16.5);
   scene.background = background;
@@ -276,13 +284,15 @@ export function createGalleryVfx(
   controls.addEventListener('start', onControlsStart);
 
   // Lights
+  const HEMI_BASE = new THREE.Color(0xfff6ea);
+  const SPOT_BASE = new THREE.Color(0xffe9cc);
   const hemiLight = new THREE.HemisphereLight(0xfff6ea, 0x5c4b3c, 0.72);
   scene.add(hemiLight);
 
   const keyLight = new THREE.DirectionalLight(0xfff4e2, 2.05);
   keyLight.position.set(2.35, 3.35, 3.85);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.set(LOW_TIER ? 1024 : 2048, LOW_TIER ? 1024 : 2048);
   keyLight.shadow.camera.near = 0.5;
   keyLight.shadow.camera.far = 14;
   keyLight.shadow.camera.left = -4.5;
@@ -393,7 +403,8 @@ export function createGalleryVfx(
   scene.add(frameGroup);
 
   const outerWoodMat = new THREE.MeshStandardMaterial({ color: 0x231914, roughness: 0.45, metalness: 0.1 });
-  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0xc59a4b, roughness: 0.32, metalness: 0.72 });
+  // Matte inner lip: no bright edge line catching the lights around the picture.
+  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c2118, roughness: 0.9, metalness: 0 });
 
   const borderT = 0.14;
   const frameDepth = 0.14;
@@ -455,6 +466,7 @@ export function createGalleryVfx(
   canvasMesh.position.y = 0;
   artworkGroup.add(frameGroup, canvasMesh);
   scene.add(artworkGroup);
+
 
   // 4. Three Continuous 3D Paint Layers
   // Layer 1: 320 Volumetric Billowing Smoke Plumes (InstancedMesh)
@@ -674,14 +686,15 @@ export function createGalleryVfx(
   syncLayerColors();
 
   // 5. Marvel-Intro Sequential 3D Depth Queue
-  const mediaQueue = new MediaDepthQueue(analyzed.palette);
+  const mediaQueue = new MediaDepthQueue(analyzed.palette, { lowTier: LOW_TIER });
   mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
-  mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements);
+  mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
+  mediaQueue.setLayerOrder(settings.layerOrder);
   mediaQueue.setFrameScale(settings.frameScale);
   mediaQueue.setFrameSpread(settings.frameSpread);
   mediaQueue.setFrameDepth(settings.frameDepth);
   mediaQueue.setUnmuteVideo(settings.unmuteVideo);
-  scene.add(mediaQueue.group);
+  scene.add(mediaQueue.group, mediaQueue.overlay);
 
   // Timeline & State
   let progress = 0.0;
@@ -751,6 +764,37 @@ export function createGalleryVfx(
     if (t <= 0.56) return { index: 2, label: holding ? 'HOLDING IN ROOM' : 'FRONT-TO-BACK REVEAL' };
     if (t < 0.90) return { index: 3, label: 'SETTLING INTO FRAME' };
     return { index: 4, label: 'SCANNED IMAGE REVEALED' };
+  };
+
+  // Tracking from the device sensors (3 degrees of freedom, with a parallax glide; no walking around).
+  let sensorQ: THREE.Quaternion | null = null;
+  let sensorRef: THREE.Quaternion | null = null;
+  let sensorBase: THREE.Quaternion | null = null;
+  let lastSensorAt = 0;
+  const sensorDelta = new THREE.Quaternion();
+  const sensorInverse = new THREE.Quaternion();
+  const sensorTarget = new THREE.Quaternion();
+  // Turning the phone also glides the view partly around the object, so near layers slide past
+  // far ones: real parallax depth from a rotation-only sensor.
+  const PARALLAX_ORBIT = 0.35;
+  const sensorAnchor = new THREE.Vector3();
+  const sensorBasePos = new THREE.Vector3();
+  const sensorOrbitQ = new THREE.Quaternion();
+  const sensorPos = new THREE.Vector3();
+  const IDENTITY_Q = new THREE.Quaternion();
+  const onOrientation = (e: DeviceOrientationEvent) => {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    sensorQ = deviceQuaternion(e.alpha, e.beta, e.gamma, screenAngle(), sensorQ ?? new THREE.Quaternion());
+    lastSensorAt = performance.now();
+  };
+  window.addEventListener('deviceorientation', onOrientation);
+  const stopSensing = () => {
+    sensorRef = null; sensorBase = null;
+    controls.enabled = true;
+    // Keep looking where the phone pointed, so dragging continues without a jump.
+    const look = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+    controls.target.copy(camera.position).addScaledVector(look, Math.max(1, camera.position.distanceTo(controls.target)));
+    delete container.dataset.motionTracking;
   };
 
   let lastTime = performance.now();
@@ -829,7 +873,8 @@ export function createGalleryVfx(
           : 0.45 + THREE.MathUtils.smoothstep(progress, 0.56, 0.90) * 0.55;
 
     // Automatic Cinema Background Dimming
-    const targetDim = queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.22, queueVis) : 1.0;
+    // Lights go almost out while layers play, like a cinema, and come back as the picture reforms.
+    const targetDim = queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.05, queueVis) : 1.0;
     roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * 4.5));
 
     const wp = WALL_PRESETS[settings.wallStyle];
@@ -837,8 +882,12 @@ export function createGalleryVfx(
     keyLight.intensity = 2.05 * roomDimFactor;
     fillLight.intensity = 0.72 * roomDimFactor;
     spotLight.intensity = 2.4 * roomDimFactor;
+    // The room borrows the colour of the layer flying past, so light and media feel like one scene.
+    const roomTint = mediaQueue.getHeroTint();
+    spotLight.color.copy(SPOT_BASE).lerp(roomTint.color, roomTint.strength * 0.5);
+    hemiLight.color.copy(HEMI_BASE).lerp(roomTint.color, roomTint.strength * 0.35);
 
-    const bgColor = new THREE.Color(wp.bg).multiplyScalar(roomDimFactor);
+    const bgColor = objectShown ? OBJECT_STUDIO_BG.clone() : new THREE.Color(wp.bg).multiplyScalar(roomDimFactor);
     background.copy(bgColor);
     if (scene.fog instanceof THREE.Fog) scene.fog.color.copy(bgColor);
 
@@ -855,6 +904,14 @@ export function createGalleryVfx(
     // Old packs may retain this debug flag; never show a diagnostic map in an experience.
     canvasShaderMat.uniforms.uInspectLayers!.value = 0.0;
     canvasShaderMat.uniforms.uRoomDim!.value = roomDimFactor;
+    // The scanned picture steps aside while the layers play (unless its own clip plays on it),
+    // then absorbs them as it returns. Eased, so it never pops.
+    const hideTarget = targetTexture ? 0 : queueVis * 0.97;
+    pictureHide += (hideTarget - pictureHide) * Math.min(1, dt * (hideTarget > pictureHide ? 3 : 1.6));
+    canvasShaderMat.uniforms.uHide!.value = pictureHide;
+    // A picture leaves an empty dark canvas in the room; an object (or Camera view) leaves nothing.
+    canvasShaderMat.uniforms.uHiddenAlpha!.value = viewMode === 'hand' && !objectShown ? 1 : 0;
+    canvasShaderMat.uniforms.uAbsorbTint!.value.copy(mediaQueue.getHeroTint().color);
     canvasShaderMat.uniforms.uTime!.value = elapsed;
 
     // Update Smoke Plumes
@@ -863,6 +920,10 @@ export function createGalleryVfx(
     artworkGroup.rotation.z = THREE.MathUtils.degToRad(artworkPlacement.rotation);
     artworkGroup.scale.set(artworkPlacement.scale * artworkPlacement.width, artworkPlacement.scale * artworkPlacement.height, artworkPlacement.scale);
     artworkGroup.visible = artworkPlacement.visible;
+    // Objects are real things: no frame and no gallery room, only the object and its layers.
+    const asObject = settings.display === 'object';
+    frameGroup.visible = !asObject;
+    if (asObject !== objectShown) applyRoomVisibility();
     smokeInst.visible = settings.smokeEnabled;
     smokeInst.position.set(settings.smokeX, settings.smokeY, settings.smokeZ);
     const spreadVec = new THREE.Vector4(
@@ -872,7 +933,11 @@ export function createGalleryVfx(
       (1 - layerPresence[3]) * settings.roomSpread,
     );
     smokeMat.uniforms.uTime!.value = elapsed;
-    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (settings.targetVideo ? 1 - queueVis * 0.88 : 1);
+    // Room smoke steps back while layers fly, so the media stays the subject, and borrows their colour.
+    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (1 - queueVis * (settings.targetVideo ? 0.88 : 0.7));
+    const heroTint = mediaQueue.getHeroTint();
+    smokeMat.uniforms.uMediaTint!.value.copy(heroTint.color);
+    smokeMat.uniforms.uMediaTintAmount!.value = heroTint.strength * 0.85;
     smokeMat.uniforms.uSmokeSize!.value = settings.smokeSize;
     smokeMat.uniforms.uSmokeSpread!.value = settings.roomSpread;
     smokeMat.uniforms.uSweepBack!.value = sweepBack;
@@ -924,13 +989,34 @@ export function createGalleryVfx(
       controls.target.lerp(new THREE.Vector3(0, 0.25, 0.55), Math.min(1, dt * 1.5));
     }
 
-    controls.update();
+    // Camera mode: the phone's motion sensors turn the view, so the frame holds its place in the room.
+    const sensing = viewMode === 'camera' && !!sensorQ && now - lastSensorAt < 1000 && !camTargetPos;
+    if (sensing && sensorQ) {
+      if (!sensorRef) {
+        sensorRef = sensorQ.clone();
+        sensorBase = camera.quaternion.clone();
+        sensorBasePos.copy(camera.position);
+        sensorAnchor.copy(controls.target);
+        controls.enabled = false;
+        container.dataset.motionTracking = 'true';
+      }
+      sensorDelta.copy(sensorQ).multiply(sensorInverse.copy(sensorRef).invert());
+      sensorTarget.copy(sensorDelta).multiply(sensorBase!);
+      camera.quaternion.slerp(sensorTarget, Math.min(1, dt * 14));
+      sensorOrbitQ.copy(IDENTITY_Q).slerp(sensorDelta, PARALLAX_ORBIT);
+      sensorPos.copy(sensorBasePos).sub(sensorAnchor).applyQuaternion(sensorOrbitQ).add(sensorAnchor);
+      camera.position.lerp(sensorPos, Math.min(1, dt * 14));
+    } else {
+      if (sensorRef) stopSensing();
+      controls.update();
+    }
     clampCameraInsideRoom();
     renderer.render(scene, camera);
 
     hudTimer += dt;
     if (hudTimer >= 0.1) {
       hudTimer = 0;
+      container.dataset.pictureHide = pictureHide.toFixed(2);
       const phase = getPhaseInfo(progress);
       onHudUpdate({
         progress,
@@ -947,6 +1033,27 @@ export function createGalleryVfx(
     }
   };
 
+  /**
+   * Picture in Hand view: the gallery room. Object in Hand view: no room, only the object on a
+   * dark studio backdrop. Camera view: the real surroundings, never a room.
+   */
+  function applyRoomVisibility() {
+    const hand = viewMode === 'hand';
+    objectShown = settings.display === 'object';
+    const room = hand && !objectShown;
+    roomGroup.visible = room;
+    splashInst.visible = room;
+    splatterPoints.visible = room;
+    placard.visible = room;
+    wallMessage.mesh.visible = !objectShown;
+    scene.background = hand ? background : null;
+    scene.fog = room ? roomFog : null;
+    renderer.setClearAlpha(hand ? 1 : 0);
+    container.dataset.roomVisible = String(room);
+    container.dataset.display = settings.display;
+  }
+  applyRoomVisibility();
+
   rafId = requestAnimationFrame(animate);
 
   return {
@@ -954,15 +1061,9 @@ export function createGalleryVfx(
     setViewMode(mode) {
       viewMode = mode;
       const hand = mode === 'hand';
-      roomGroup.visible = hand;
-      splashInst.visible = hand;
-      splatterPoints.visible = hand;
-      placard.visible = hand;
-      scene.background = hand ? background : null;
-      scene.fog = hand ? roomFog : null;
-      renderer.setClearAlpha(hand ? 1 : 0);
+      applyRoomVisibility();
       container.dataset.viewMode = mode;
-      container.dataset.roomVisible = String(hand);
+      if (sensorRef) stopSensing();
       // Start the live overlay front-on; touch drag remains available in both modes.
       if (!hand) {
         camTargetPos = null; camTargetLook = null;
@@ -986,7 +1087,10 @@ export function createGalleryVfx(
       const prevWall = settings.wallStyle;
       const prevRichness = settings.paletteRichness;
       Object.assign(settings, next);
-      if (next.videoPlacements || next.photoPlacements) mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements);
+      if (next.videoPlacements || next.photoPlacements || next.textPlacements) {
+        mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
+      }
+      if (next.layerOrder) mediaQueue.setLayerOrder(settings.layerOrder);
       if (messageFocused && next.messageSide) focusWallMessage();
       if (['wallMessage', 'messageSide', 'messageInk', 'messageSize', 'wallStyle'].some((key) => key in next)) {
         wallMessage.update(settings);
@@ -1082,8 +1186,11 @@ export function createGalleryVfx(
     },
 
     setPhotoFrames(frames: PhotoFrame[]) {
-      activeVideoName = null;
       mediaQueue.setPhotoFrames(frames);
+    },
+
+    setTexts(texts: GalleryText[]) {
+      mediaQueue.setTexts(texts);
     },
 
     useDemoReel() {
@@ -1128,6 +1235,7 @@ export function createGalleryVfx(
     dispose() {
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('deviceorientation', onOrientation);
       window.removeEventListener('resize', onResize);
       resizeObserver?.disconnect();
       controls.removeEventListener('start', onControlsStart);

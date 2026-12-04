@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:cloud": "node --import tsx scripts/cloud-e2e.mjs",
     "sample": "python scripts/make_sample.py && node scripts/compile-targets.mjs",
-    "e2e": "node scripts/e2e.mjs && node scripts/gallery-scan-e2e.mjs && node scripts/gallery-finalize-e2e.mjs && node scripts/touch-e2e.mjs && node scripts/creator-layout-e2e.mjs",
+    "e2e": "node scripts/e2e.mjs && node scripts/gallery-scan-e2e.mjs && node scripts/gallery-finalize-e2e.mjs && node scripts/touch-e2e.mjs && node scripts/creator-layout-e2e.mjs && node scripts/object-depth-e2e.mjs",
     "deploy": "npm run build && npx --yes wrangler deploy --config wrangler.jsonc --keep-vars",
     "mcp": "tsx scripts/mcp-server.ts",
     "test:mcp": "node scripts/mcp-test.mjs",

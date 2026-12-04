@@ -37,7 +37,11 @@ export function createCanvasShaderMaterial(
   layerTex: THREE.Texture,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    transparent: true,
     uniforms: {
+      uHide: { value: 0 }, // 0 picture shown, 1 hidden while the layers play
+      uHiddenAlpha: { value: 1 }, // Hand view: dark empty canvas. Camera view: see the real object through it.
+      uAbsorbTint: { value: new THREE.Color(1, 1, 1) },
       uLinen: { value: linenTex },
       uArt: { value: artTex },
       uTargetVideo: { value: artTex },
@@ -71,6 +75,9 @@ export function createCanvasShaderMaterial(
       uniform float uInspectLayers;
       uniform float uRoomDim;
       uniform float uTime;
+      uniform float uHide;
+      uniform float uHiddenAlpha;
+      uniform vec3 uAbsorbTint;
       varying vec2 vUv;
 
       ${NOISE_GLSL}
@@ -119,7 +126,17 @@ export function createCanvasShaderMaterial(
         float vig = 1.0 - dot(centered, centered) * 0.14;
         col *= vig * mix(mix(0.26, 1.0, uRoomDim), 1.0, uHasTargetVideo * (1.0 - effectiveMask));
 
-        gl_FragColor = vec4(col, 1.0);
+        // Hidden while the layers play; then it soaks back in from the centre like ink into paper,
+        // with a wet front in the colour of the layers it absorbed.
+        float shown = 1.0;
+        if (uHide > 0.001) {
+          float d = clamp(length((vUv - 0.5) * vec2(0.85, 1.0)) * 1.35 + (fbm4(vUv * 5.0 + uTime * 0.05) - 0.5) * 0.4, 0.0, 1.0);
+          shown = smoothstep(d, d + 0.22, (1.0 - uHide) * 1.25);
+          float front = shown * (1.0 - shown) * 4.0;
+          col = mix(col, uAbsorbTint * (0.6 + 0.6 * fbm4(vUv * 9.0 - uTime * 0.1)), front * 0.55);
+          col = mix(linen * 0.06, col, shown);
+        }
+        gl_FragColor = vec4(col, mix(uHiddenAlpha, 1.0, shown));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -141,6 +158,8 @@ export function createSmokeShaderMaterial(): THREE.ShaderMaterial {
       uExtractAmount: { value: 0.65 },
       uLayerSpread: { value: new THREE.Vector4(0, 0, 0, 0) }, // how much of each layer is currently in the room
       uRichness: { value: 1.1 },
+      uMediaTint: { value: new THREE.Color(1, 1, 1) }, // colour of the layer currently flying past
+      uMediaTintAmount: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       attribute vec3 aColorA;
@@ -212,6 +231,8 @@ export function createSmokeShaderMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uSmokeDensity;
+      uniform vec3 uMediaTint;
+      uniform float uMediaTintAmount;
       varying vec2 vUv;
       varying vec3 vColorA;
       varying vec3 vColorB;
@@ -242,11 +263,15 @@ export function createSmokeShaderMaterial(): THREE.ShaderMaterial {
         vec3 col = mix(vColorA, vColorB, marble);
         float wisp = smoothstep(0.55, 0.92, f) * (1.0 - radialMask * 0.45);
         col += mix(vColorA, vec3(1.0, 0.92, 0.82), 0.35) * wisp * 0.28;
+        // Take the colour of the picture or video in front: darker in the thick parts, lighter in the wisps.
+        vec3 tint = uMediaTint * mix(0.7, 1.25, f) + uMediaTint * wisp * 0.35;
+        col = mix(col, tint, uMediaTintAmount);
 
-        float alpha = density * vAlpha * 0.26 * uSmokeDensity;
+        // Kept light so the media, not the smoke, is the subject.
+        float alpha = density * vAlpha * 0.2 * uSmokeDensity;
         if (alpha < 0.005) discard;
 
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.68));
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.5));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
@@ -484,23 +509,32 @@ export function createSplatterPointsMaterial(): THREE.ShaderMaterial {
   });
 }
 
-export function createDepthMediaShaderMaterial(
-  tex: THREE.Texture,
-  rimColor: THREE.Color,
-): THREE.ShaderMaterial {
+/**
+ * One flying layer (video, picture, text or demo card) with a smoke edge.
+ *
+ * The quad is larger than the media by `uPad` on each side, so smoke can drift
+ * past the media's border. Smoke takes its colour from the media at the nearest
+ * edge point, so each side of a layer smokes in that side's own colours.
+ * The media itself stays sharp: only a thin, noisy edge is eaten, and the outer
+ * band lets dark areas go semi-transparent so layers blend like a film collage.
+ */
+export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
+    defines: lowTier ? { LOW_TIER: 1 } : {},
     uniforms: {
       uTex: { value: tex },
-      uTime: { value: 0.0 },
-      uProgress: { value: 0.0 }, // 0 (front camera) -> 1 (glides backward into frame)
-      uVisibility: { value: 0.0 }, // 0..1 overall queue visibility
-      uSmokeBlend: { value: 0.78 }, // 0.25..1.00
-      uRimColor: { value: rimColor.clone() },
-      uIsPng: { value: 0.0 },
-      uSeed: { value: 0.0 },
+      uIsVideo: { value: 0 }, // video textures are not decoded by the GPU; decode in the shader
+      uHasAlpha: { value: 0 }, // PNG cut-outs and text keep their own silhouette
+      uPad: { value: LAYER_PAD },
+      uAspect: { value: 16 / 9 },
+      uTime: { value: 0 },
+      uProgress: { value: 0 }, // 0 emerging at the front -> 1 settled at the back
+      uVisibility: { value: 0 },
+      uSmokeBlend: { value: 0.6 }, // 0 = clean edges, 1 = full smoke edge
+      uSeed: { value: 0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -511,90 +545,232 @@ export function createDepthMediaShaderMaterial(
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uTex;
+      uniform float uIsVideo;
+      uniform float uHasAlpha;
+      uniform float uPad;
+      uniform float uAspect;
       uniform float uTime;
       uniform float uProgress;
       uniform float uVisibility;
       uniform float uSmokeBlend;
-      uniform vec3 uRimColor;
-      uniform float uIsPng;
       uniform float uSeed;
       varying vec2 vUv;
 
       ${NOISE_GLSL}
 
+      vec3 toLinear(vec3 c) {
+        return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+      }
+      vec4 media(vec2 uv) {
+        vec4 t = texture2D(uTex, clamp(uv, 0.002, 0.998));
+        if (uIsVideo > 0.5) t.rgb = toLinear(t.rgb);
+        if (uHasAlpha < 0.5) t.a = 1.0;
+        return t;
+      }
+
       void main() {
         if (uVisibility < 0.01) discard;
+        float span = 1.0 + 2.0 * uPad;
+        vec2 m = (vUv - 0.5) * span + 0.5;               // media coordinates, 0..1 inside the media
+        vec2 edge2 = min(m, 1.0 - m);
+        float inside = min(edge2.x, edge2.y);             // > 0 inside the media rectangle
+        vec2 outV = max(max(-m, m - 1.0), 0.0);
+        float outside = length(outV * vec2(uAspect, 1.0) / max(uAspect, 1.0)) / uPad; // 0 at the edge, ~1 at the quad border
 
-        vec2 p = vUv * 2.0 - 1.0;
+        // Smoke field: slow domain-warped noise drifting upward, unique per layer.
+        vec2 sp = vUv * vec2(uAspect, 1.0) * 1.6;
+        vec2 flow = vec2(uSeed * 3.7, -uTime * 0.11);
+        #ifdef LOW_TIER
+          float smoke = fbm4(sp * 2.2 + flow + vec2(uTime * 0.05, 0.0));
+          vec2 warp = vec2(smoke, 1.0 - smoke);
+        #else
+          vec2 warp = vec2(fbm4(sp * 1.7 + flow), fbm4(sp * 1.7 - flow * 0.8 + vec2(5.2, uSeed)));
+          float smoke = fbm4(sp * 2.4 + warp * 1.5 + vec2(0.0, -uTime * 0.16));
+        #endif
 
-        // Fade before the supporting quad: an oval contour cannot expose rectangular corners.
-        float rectEdge = 1.0 - smoothstep(0.72, 0.98, length(p));
-        if (rectEdge < 0.004) discard;
-
-        vec4 texel = texture2D(uTex, vUv);
-        float srcAlpha = uIsPng > 0.5 ? texel.a : 1.0;
-
-        float ellip = length(p * vec2(1.04, 1.08));
-
-        // 4-octave domain-warped FBM smoke for ultra-soft organic perimeter
-        vec2 swirlDrift = vec2(sin(uTime * 0.18 + uSeed * 5.0) * 0.12, uTime * 0.10);
-        vec2 warp = vec2(
-          fbm4(vUv * 2.8 + swirlDrift + vec2(uTime * 0.14, uSeed * 4.1)),
-          fbm4(vUv * 2.8 - swirlDrift * 0.6 + vec2(-uTime * 0.12, uSeed * 7.3 + 2.5))
-        );
-        float smoke = fbm4(vUv * 3.6 + warp * 1.25 + vec2(uTime * 0.08, -uTime * 0.06));
-
-        // Broad, continuous feathered reveal; bristles only add subtle edge variation.
+        // Entrance: smoke forms first, then the media sweeps in out of it. Exit fades both.
+        float smokeIn = smoothstep(0.0, 0.10, uProgress);
         float ang = 0.52 + uSeed * 1.7;
-        float ca = cos(ang);
-        float sa = sin(ang);
-        vec2 brushUv = vec2(vUv.x * ca - vUv.y * sa, vUv.x * sa + vUv.y * ca);
-        // Continuous elongated bristles, never quantized image tiles or square patch reveals.
-        float bristle = fbm4(vec2(brushUv.x * 2.0, brushUv.y * 24.0) + uSeed * 7.1);
-        float sweep = dot(vUv - 0.5, vec2(ca, sa)) * 0.65 + 0.5;
-        float sectionOrder = clamp(sweep * 0.88 + bristle * 0.12, 0.0, 1.0);
-        float revealT = smoothstep(0.0, 0.48, uProgress);
-        float entryFade = smoothstep(0.0, 0.24, uProgress);
-        float feather = clamp((revealT * 1.48 - sectionOrder + 0.24) / 0.48, 0.0, 1.0);
-        // Quintic easing has zero velocity and acceleration at both ends of the feather.
-        float brushReveal = feather * feather * feather * (feather * (feather * 6.0 - 15.0) + 10.0) * entryFade;
+        vec2 dir = vec2(cos(ang), sin(ang));
+        float order = clamp(dot(m - 0.5, dir) * 0.6 + 0.5 + (smoke - 0.5) * 0.18, 0.0, 1.0);
+        float sweep = clamp((smoothstep(0.02, 0.30, uProgress) * 1.5 - order + 0.25) / 0.5, 0.0, 1.0);
+        float reveal = sweep * sweep * sweep * (sweep * (sweep * 6.0 - 15.0) + 10.0);
+        float exitFade = 1.0 - smoothstep(0.80, 1.0, uProgress);
 
-        // Smooth fade as frame glides backward into the wall/final frame (0.74 -> 1.0)
-        float exitFade = 1.0 - smoothstep(0.74, 1.0, uProgress);
+        vec4 tex = media(m);
+        float inRect = step(0.0, inside);
 
-        // Ultra-soft edge feathering for opaque images; preserve crisp interior silhouette for transparent PNGs
-        float edgeRadius = mix(0.78, 0.52, uSmokeBlend * 0.65);
-        float noiseFeather = (smoke - 0.48) * (0.48 * uSmokeBlend);
-        float softBorder = smoothstep(edgeRadius + 0.24, edgeRadius - 0.46, ellip - noiseFeather) * rectEdge;
-        float mask = (uIsPng > 0.5 ? srcAlpha * rectEdge : softBorder) * brushReveal;
+        // Thin noisy edge: the smoke eats at most a few percent of the picture.
+        float feather = mix(0.012, 0.075, uSmokeBlend);
+        float edgeMask = smoothstep(0.0, feather, inside + (smoke - 0.5) * feather * 1.3);
+        // Collage blend: in the outer band only, dark areas turn semi-transparent.
+        float luma = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float band = 1.0 - smoothstep(0.0, 0.2, inside);
+        float collage = mix(1.0, mix(0.3, 1.0, smoothstep(0.015, 0.16, luma)), band * uSmokeBlend * 0.85);
+        float mediaA = edgeMask * collage * tex.a * inRect * reveal;
 
-        // Soft blended smoke aura around the image / PNG silhouette
-        float auraBase = uIsPng > 0.5 ? smoothstep(0.02, 0.55, srcAlpha) * rectEdge : softBorder;
-        float auraMask = smoothstep(0.98, edgeRadius - 0.20, ellip - noiseFeather * 1.15) * (1.0 - auraBase * 0.72) * rectEdge;
-        float smokeAura = auraMask * smoothstep(0.16, 0.76, smoke) * revealT * entryFade * smoothstep(0.0, 0.25, uSmokeBlend);
+        // Smoke colour from the media at the nearest edge point (rectangles) or around the silhouette (cut-outs).
+        vec3 edgeCol;
+        float aura;
+        if (uHasAlpha > 0.5) {
+          float acc = 0.0;
+          vec3 col = vec3(0.0);
+          float r = mix(0.018, 0.055, uSmokeBlend);
+          for (int i = 0; i < 6; i++) {
+            float a = float(i) * 1.0472 + smoke * 2.0 + uSeed;
+            vec2 o = m + vec2(cos(a) / uAspect, sin(a)) * r * (1.0 + float(i - (i / 2) * 2));
+            vec4 s = media(o);
+            float w = s.a * step(0.0, min(min(o.x, 1.0 - o.x), min(o.y, 1.0 - o.y)));
+            acc += w; col += s.rgb * w;
+          }
+          edgeCol = col / max(acc, 0.001);
+          aura = (acc / 6.0) * (1.0 - tex.a * inRect);
+        } else {
+          vec2 near = clamp(m + (warp - 0.5) * 0.05, 0.012, 0.988);
+          vec2 inward = normalize(vec2(0.5) - near + 0.0001);
+          #ifdef LOW_TIER
+            edgeCol = media(near + inward * 0.03).rgb;
+          #else
+            edgeCol = (media(near).rgb + media(near + inward * 0.035).rgb + media(near + inward * 0.08).rgb) / 3.0;
+          #endif
+          float reach = 1.0 - smoothstep(0.0, 1.0, outside + (0.55 - smoke) * 0.55);
+          aura = max(reach * (1.0 - inRect), (1.0 - edgeMask) * inRect);
+        }
+        aura *= smoothstep(0.32, 0.72, smoke + 0.12) * smokeIn;
+        // A light in-card haze; the volumetric smoke comes from the 3D puffs around the layer.
+        float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA);
 
-        float alpha = (mask + smokeAura * 0.48 * (1.0 - mask)) * exitFade * uVisibility;
-        if (alpha < 0.002) discard;
+        float alpha = (mediaA + auraA) * exitFade * uVisibility;
+        if (alpha < 0.003) discard;
+        // Pure media colour at that spot of the edge, only shaded by the smoke's thickness.
+        vec3 smokeCol = edgeCol * (0.85 + 0.4 * smoke);
+        vec3 col = (tex.rgb * mediaA + smokeCol * auraA) / max(mediaA + auraA, 0.0001);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
 
-        // Crisp image sampling with subtle radial RGB chromatic aberration at outer edges
-        vec2 radialDir = normalize(p + vec2(0.0001));
-        float edgeFactor = smoothstep(0.42, 0.95, ellip);
-        vec2 caDir = radialDir * edgeFactor * 0.011;
-        float r = texture2D(uTex, clamp(vUv + caDir, 0.001, 0.999)).r;
-        float g = texel.g;
-        float b = texture2D(uTex, clamp(vUv - caDir, 0.001, 0.999)).b;
-        vec3 mediaCol = vec3(r, g, b);
+/** Quad padding per side, as a fraction of the media, so smoke can drift past the edge. */
+export const LAYER_PAD = 0.24;
 
-        // Blended front-back palette smoke color + local image light adaptability
-        vec2 innerUv = clamp(mix(vUv, vec2(0.5), 0.26), 0.05, 0.95);
-        vec3 localImgLight = texture2D(uTex, innerUv).rgb;
-        vec3 adaptedSmokeCol = mix(uRimColor, localImgLight, uIsPng > 0.5 ? 0.25 : 0.48) * (0.78 + 0.48 * smoke);
+/**
+ * Real 3D smoke around a flying layer: camera-facing puffs sitting on the layer's
+ * edge at different depths, so the smoke keeps its volume when the view orbits.
+ * Each puff takes its colour from the picture or video just inside that spot of the edge.
+ */
+export function createLayerSmokeGeometry(count: number): THREE.InstancedBufferGeometry {
+  const base = new THREE.PlaneGeometry(1, 1);
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = base.index;
+  geo.setAttribute('position', base.getAttribute('position'));
+  geo.setAttribute('uv', base.getAttribute('uv'));
+  const edge = new Float32Array(count * 2);
+  const normal = new Float32Array(count * 2);
+  const misc = new Float32Array(count * 4); // out, depth, seed, size
+  const rnd = (n: number) => { const x = Math.sin(n * 91.345 + 7.13) * 43758.5453; return x - Math.floor(x); };
+  for (let i = 0; i < count; i++) {
+    // Walk the rectangle's perimeter so every side gets smoke.
+    const t = (i + rnd(i) * 0.6) / count * 4;
+    const side = Math.floor(t) % 4;
+    const f = t - Math.floor(t);
+    const [u, v, nx, ny] = side === 0 ? [f, 0, 0, -1] : side === 1 ? [1, f, 1, 0] : side === 2 ? [1 - f, 1, 0, 1] : [0, 1 - f, -1, 0];
+    edge.set([u, v], i * 2);
+    normal.set([nx, ny], i * 2);
+    misc.set([0.01 + rnd(i + 11) * 0.09, (rnd(i + 23) - 0.5) * 0.5, rnd(i + 37), 0.55 + rnd(i + 51) * 0.6], i * 4);
+  }
+  geo.setAttribute('aEdge', new THREE.InstancedBufferAttribute(edge, 2));
+  geo.setAttribute('aNormal', new THREE.InstancedBufferAttribute(normal, 2));
+  geo.setAttribute('aMisc', new THREE.InstancedBufferAttribute(misc, 4));
+  geo.instanceCount = count;
+  return geo;
+}
 
-        float imageWeight = smoothstep(0.08, 0.62, mask);
-        vec3 finalCol = mix(adaptedSmokeCol, mediaCol, imageWeight);
-        finalCol = mix(finalCol, adaptedSmokeCol * 1.12, clamp((1.0 - mask) * 0.48, 0.0, 0.62));
+export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    defines: lowTier ? { LOW_TIER: 1 } : {},
+    uniforms: {
+      uTex: { value: tex },
+      uIsVideo: { value: 0 },
+      uHasAlpha: { value: 0 },
+      uColor: { value: new THREE.Color(1, 1, 1) },
+      uSpan: { value: 1 + 2 * LAYER_PAD },
+      uSize: { value: 0.4 },
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uVisibility: { value: 0 },
+      uAmount: { value: 0.6 },
+      uSeed: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec2 aEdge;
+      attribute vec2 aNormal;
+      attribute vec4 aMisc;
+      uniform float uSpan;
+      uniform float uSize;
+      uniform float uTime;
+      uniform float uSeed;
+      varying vec2 vUv;
+      varying vec2 vSample;
+      varying float vSeed;
+      void main() {
+        vUv = uv;
+        float seed = fract(aMisc.z + uSeed * 0.37);
+        vSeed = seed;
+        float t = uTime * (0.18 + seed * 0.2) + seed * 6.2831;
+        // Drift out from the edge and upward, breathing in and out of the layer.
+        vec2 m = aEdge + aNormal * aMisc.x * (1.0 + 0.6 * sin(t)) + vec2(0.0, 0.025 * sin(t * 0.7));
+        vec3 local = vec3((m - 0.5) / uSpan, aMisc.y * (0.8 + 0.3 * sin(t * 0.5)));
+        vec4 center = modelMatrix * vec4(local, 1.0);
+        vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+        float rot = seed * 6.2831 + uTime * (seed - 0.5) * 0.3;
+        vec2 rp = mat2(cos(rot), sin(rot), -sin(rot), cos(rot)) * position.xy;
+        float size = uSize * aMisc.w * (1.0 + 0.12 * sin(t * 1.3));
+        // Sample the media just inside this spot of the edge, sliding slowly along it.
+        vSample = clamp(aEdge - aNormal * 0.05 + aNormal.yx * 0.03 * sin(t * 0.4), 0.02, 0.98);
+        gl_Position = projectionMatrix * viewMatrix * vec4(center.xyz + (camRight * rp.x + camUp * rp.y) * size, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uTex;
+      uniform float uIsVideo;
+      uniform float uHasAlpha;
+      uniform vec3 uColor;
+      uniform float uTime;
+      uniform float uProgress;
+      uniform float uVisibility;
+      uniform float uAmount;
+      varying vec2 vUv;
+      varying vec2 vSample;
+      varying float vSeed;
 
-        gl_FragColor = vec4(finalCol, clamp(alpha, 0.0, 1.0));
+      ${NOISE_GLSL}
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0 || uVisibility < 0.01) discard;
+        #ifdef LOW_TIER
+          float f = fbm4(p * 1.6 + vec2(vSeed * 9.0, -uTime * 0.12));
+        #else
+          vec2 q = vec2(fbm4(p * 1.5 + vec2(vSeed * 9.0, -uTime * 0.1)), fbm4(p * 1.5 + vec2(4.2, vSeed * 5.0 + uTime * 0.08)));
+          float f = fbm4(p * 2.0 + q * 1.4);
+        #endif
+        float density = smoothstep(0.25, 0.8, f * smoothstep(1.0, 0.2, r) * 1.4);
+        float envelope = smoothstep(0.0, 0.12, uProgress) * (1.0 - smoothstep(0.78, 1.0, uProgress));
+        float alpha = density * envelope * uVisibility * uAmount * 0.5;
+        if (alpha < 0.004) discard;
+        vec3 c = texture2D(uTex, vSample).rgb;
+        if (uIsVideo > 0.5) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+        c = mix(c, uColor, uHasAlpha);
+        // Thick parts slightly deeper, thin wisps slightly lighter: still the media's own colour.
+        c *= mix(0.75, 1.2, f);
+        gl_FragColor = vec4(c, min(alpha, 0.7));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

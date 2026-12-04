@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Entrance, Layer, Poster } from '../content/schema';
+import type { Entrance, Layer, VideoPoster } from '../content/schema';
 import { RecipePlayer } from '../effects/player';
 import { perfTier } from '../lib/device';
 import { MediaPlane, safePlay } from './media';
@@ -20,7 +20,7 @@ interface LayerView {
  */
 export class PosterContent {
   readonly group = new THREE.Group();
-  readonly poster: Poster;
+  readonly poster: VideoPoster;
   readonly mainVideo: HTMLVideoElement;
   private readonly main: MediaPlane;
   private readonly layers: LayerView[] = [];
@@ -42,7 +42,7 @@ export class PosterContent {
    *   shares one element between posters (one decoder, unlocked once by a tap),
    *   so the plane only shows when the element is actually playing this poster.
    */
-  constructor(poster: Poster, mainVideo: HTMLVideoElement, particleBudget: number) {
+  constructor(poster: VideoPoster, mainVideo: HTMLVideoElement, particleBudget: number) {
     this.poster = poster;
     this.mainVideo = mainVideo;
     this.entrance = entranceFor(poster);

@@ -10,7 +10,7 @@ vi.mock('../src/content/targets', async (original) => ({ ...await original<objec
 vi.mock('../src/content/prepareGalleryExperience', () => ({ prepareGalleryExperience: vi.fn() }));
 const snapshot = (): GallerySnapshot => ({
   title: 'Our memory', artwork: new Blob(['print'], { type: 'image/png' }), settings: { ...DEFAULT_VFX_SETTINGS, wallMessage: 'For you' },
-  defaultMode: 'hand', mode: 'video', clips: [{ url: 'blob:clip', name: 'My film' }], photos: [{ url: 'blob:photo', name: 'Family' }],
+  defaultMode: 'hand', clips: [{ url: 'blob:clip', name: 'My film' }], photos: [{ url: 'blob:photo', name: 'Family' }], texts: [],
 });
 beforeEach(() => {
   vi.resetAllMocks(); vi.mocked(listDrafts).mockResolvedValue([]); vi.mocked(saveDraft).mockResolvedValue();
@@ -61,7 +61,7 @@ describe('finalize gallery', () => {
     expect(updated.id).toBe(old.id); expect(updated.poster.title).toBe('Corrected');
   });
   it('requires media and respects the five-draft storage limit', async () => {
-    await expect(finalizeGallery({ ...snapshot(), clips: [] }, vi.fn())).rejects.toThrow('at least one video');
+    await expect(finalizeGallery({ ...snapshot(), clips: [], photos: [] }, vi.fn())).rejects.toThrow('at least one layer');
     vi.mocked(listDrafts).mockResolvedValue(new Array(5).fill({}));
     await expect(finalizeGallery(snapshot(), vi.fn())).rejects.toThrow('Five drafts');
     expect(saveDraft).not.toHaveBeenCalled();

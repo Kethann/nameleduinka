@@ -34,7 +34,7 @@ export async function buildContentPack(drafts: Draft[]): Promise<Blob> {
         clips: p.gallery.clips.map((m) => ({ ...m, src: up(m.src) })),
         photos: p.gallery.photos.map((m) => ({ ...m, src: up(m.src) })),
       } : undefined,
-      video: { ...p.video, src: up(p.video.src) },
+      video: p.video ? { ...p.video, src: up(p.video.src) } : undefined,
       depth: p.depth ? { ...p.depth, src: up(p.depth.src) } : undefined,
       layers: p.layers.map((l) => ({ ...l, src: up(l.src) })),
       room: { items: p.room.items.map((it) => ({ ...it, src: up(it.src) })) },

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { GalleryViewMode } from '../../content/gallerySettings';
-import { describeCameraError, openBackCamera, stopStream } from '../../lib/device';
+import { describeCameraError, openBackCamera, requestMotionPermission, stopStream } from '../../lib/device';
 import type { GalleryVfxController } from './engine/createGalleryVfx';
 
 /** One camera stream across mode changes; stale permission requests cannot reopen it. */
@@ -19,6 +19,8 @@ export function useGalleryView(controller: RefObject<GalleryVfxController | null
       setNotice(stream.current ? 'Hand mode · simulated room. Camera stays on for quick return.' : 'Hand mode · simulated room. Drag to look around.');
       return;
     }
+    // iOS only grants motion sensors from inside a tap: ask before the first await. Android needs no prompt.
+    void requestMotionPermission();
     setBusy(true);
     let opening: MediaStream | null = null;
     try {
@@ -47,7 +49,7 @@ export function useGalleryView(controller: RefObject<GalleryVfxController | null
       }
       if (token !== generation.current) return;
       controller.current?.setViewMode('camera'); setMode('camera');
-      setNotice('Live camera · virtual content, not detected walls. Drag to look around.');
+      setNotice('Live camera · turn your phone to look around; the picture stays in place. Drag works too.');
     } catch (error) {
       if (token !== generation.current) return;
       if (opening && stream.current === opening) { stopStream(opening); stream.current = null; setActiveCamera(false); }

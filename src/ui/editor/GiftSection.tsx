@@ -1,3 +1,4 @@
+import { studioVideo } from '../../content/schema';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Draft } from '../../content/drafts';
 import { compileTarget, detailReport } from '../../content/targets';
@@ -41,7 +42,7 @@ export function GiftSection({ draft, getLatest, update, cardUrl, videoPicker }: 
   const [busy, setBusy] = useState<number | null>(null);
   const [msg, setMsg] = useState<{ errors: string[]; warnings: string[]; info?: string }>({ errors: [], warnings: [] });
   const link = giftLink(site, p.id);
-  const hasVideo = !!draft.files[p.video.src];
+  const hasVideo = !!draft.files[studioVideo(p).src];
   const hasCard = !!draft.files[p.image] && !!draft.target;
 
   const detail = useMemo(() => {
@@ -59,7 +60,7 @@ export function GiftSection({ draft, getLatest, update, cardUrl, videoPicker }: 
 
   async function makeCard() {
     const cur = getLatest();
-    const video = cur.files[cur.poster.video.src];
+    const video = cur.files[studioVideo(cur.poster).src];
     if (!video) return;
     setMsg({ errors: [], warnings: [] });
     setBusy(0);
@@ -84,7 +85,7 @@ export function GiftSection({ draft, getLatest, update, cardUrl, videoPicker }: 
       update({
         files,
         target: data,
-        poster: { ...now.poster, image: path, aspect: layout.aspect, video: { ...now.poster.video, rect: layout.rect } },
+        poster: { ...now.poster, image: path, aspect: layout.aspect, video: { ...studioVideo(now.poster), rect: layout.rect } },
       });
       const report = detailReport(data);
       setMsg({

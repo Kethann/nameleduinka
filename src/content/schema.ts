@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { gallerySettingsSchema } from './gallerySettings';
+import { gallerySettingsSchema, galleryTextSchema, TEXT_LAYER_LIMIT } from './gallerySettings';
 import { formatIssues, recipeSchema, type ParseResult } from '../effects/recipe';
 
 /**
@@ -104,16 +104,20 @@ export const posterSchema = z.object({
   gallery: z.object({
     settings: gallerySettingsSchema,
     defaultMode: z.enum(['camera', 'hand']).default('camera'),
-    mode: z.enum(['video', 'photos']),
-    clips: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).min(1).max(4),
-    photos: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).max(12),
-  }).refine((g) => g.mode !== 'photos' || g.photos.length > 0, 'Photo playback needs at least one photo.').optional(),
+    /** Legacy field. Every layer type now plays together; 'mixed' is written by new projects. */
+    mode: z.enum(['video', 'photos', 'mixed']).default('mixed'),
+    clips: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).max(4).default([]),
+    photos: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).max(12).default([]),
+    texts: z.array(galleryTextSchema).max(TEXT_LAYER_LIMIT).default([]),
+  }).refine((g) => g.clips.length + g.photos.length + g.texts.length > 0,
+    'Add at least one layer: a video, a picture or some text.').optional(),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'id: lowercase letters, digits and dashes'),
   title: z.string().min(1).max(120),
   /** The printed poster image (also used for previews). */
   image: mediaSrc,
   /** Height divided by width of the printed poster. */
   aspect: num(0.2, 5),
+  /** Required for AR posters and gifts. A gallery may have no video (pictures or text only). */
   video: z.object({
     src: mediaSrc,
     loop: z.boolean().default(true),
@@ -126,7 +130,7 @@ export const posterSchema = z.object({
     rect: z
       .object({ x: num(-2, 2), y: num(-5, 5), width: num(0.05, 1), height: num(0.05, 5) })
       .optional(),
-  }),
+  }).optional(),
   /** Gift: not listed with the public posters; opened only through its own link. */
   unlisted: z.boolean().default(false),
   /** Gift card text, kept so the card can be remade. */
@@ -144,8 +148,13 @@ export const posterSchema = z.object({
   layers: z.array(layerSchema).max(12).default([]),
   recipe: recipeSchema.optional(),
   room: z.object({ items: z.array(roomItemSchema).max(24).default([]) }).default({ items: [] }),
-});
+}).refine((p) => !!p.video || !!p.gallery, { message: 'Upload the main video.', path: ['video'] });
 export type Poster = z.infer<typeof posterSchema>;
+/** A poster that plays a main video: every AR poster and gift. */
+export type VideoPoster = Poster & { video: NonNullable<Poster['video']> };
+export const hasMainVideo = (p: Poster): p is VideoPoster => !!p.video;
+/** The AR studio always creates posters with a video slot; galleries may not have one. */
+export const studioVideo = (p: Poster): NonNullable<Poster['video']> => p.video ?? { src: '', loop: true };
 
 export const manifestSchema = z
   .object({
@@ -197,7 +206,7 @@ export function resolveManifest(m: Manifest, baseUrl: string): Manifest {
         clips: p.gallery.clips.map((m) => ({ ...m, src: r(m.src) })),
         photos: p.gallery.photos.map((m) => ({ ...m, src: r(m.src) })),
       } : undefined,
-      video: { ...p.video, src: r(p.video.src) },
+      video: p.video ? { ...p.video, src: r(p.video.src) } : undefined,
       depth: p.depth ? { ...p.depth, src: r(p.depth.src) } : undefined,
       layers: p.layers.map((l) => ({ ...l, src: r(l.src) })),
       room: { items: p.room.items.map((it) => ({ ...it, src: r(it.src) })) },

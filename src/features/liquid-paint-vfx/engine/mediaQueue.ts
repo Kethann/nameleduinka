@@ -1,165 +1,162 @@
 import * as THREE from 'three';
-import { DEFAULT_MEDIA_PLACEMENT, type MediaPlacement } from '../../../content/gallerySettings';
+import { DEFAULT_MEDIA_PLACEMENT, type GalleryText, type MediaPlacement } from '../../../content/gallerySettings';
 import { placeMedia } from '../../../content/mediaPlacement';
 import type { MediaMode, PaletteSwatch, PhotoFrame, VideoClip } from '../types';
-import { createDepthMediaShaderMaterial } from './shaders';
+import { createLayerShaderMaterial, createLayerSmokeGeometry, createLayerSmokeMaterial, LAYER_PAD } from './shaders';
+import { orderedLayers, type LayerCounts, type LayerKind, type LayerRef } from '../../../content/layerOrder';
 
-const SLOT_COUNT = 4;
-const CANVAS_W = 512;
-const CANVAS_H = 288;
+const DEMO_W = 512;
+const DEMO_H = 288;
 const Z_BACK = 0.35;
-const Z_FRONT = 3.45;
+/** Where a layer reads best: large, in front, before it recedes. Audio and focus follow it. */
+const HERO_PROGRESS = 0.3;
+const ADVANCE_RATE = 0.095;
+const MAX_WIDE = 1.9; // a very wide layer (panorama, long text) is fitted to this width/height ratio
 
-interface DepthSlot {
+export type { LayerKind, LayerRef } from '../../../content/layerOrder';
+
+/**
+ * Play order of the flying layers: the creator's dragged order, with any layer
+ * not yet placed following in the default interleaved order. The on-frame main
+ * video belongs to the target picture, not the flying queue.
+ */
+export function layerOrder(counts: LayerCounts, skipFirstVideo: boolean, saved: readonly string[] = []): LayerRef[] {
+  return orderedLayers(counts, saved).filter((ref) => !(skipFirstVideo && ref.kind === 'video' && ref.index === 0));
+}
+/** Break text into lines of at most `max` characters, keeping the creator's own line breaks. */
+export function wrapLayerText(text: string, max: number): string[] {
+  const lines: string[] = [];
+  for (const para of text.split(/\r?\n/)) {
+    let line = '';
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      for (let w = word; w.length; w = w.slice(max)) {
+        const piece = w.slice(0, max);
+        if (!line) line = piece;
+        else if (line.length + 1 + piece.length <= max) line += ` ${piece}`;
+        else { lines.push(line); line = piece; }
+      }
+    }
+    if (line) lines.push(line);
+  }
+  return lines.length ? lines.slice(0, 6) : [' '];
+}
+
+interface QueueItem {
+  kind: LayerKind | 'demo';
   index: number;
+  texture: THREE.Texture;
+  aspect: number;
+  hasAlpha: boolean;
+  isVideo: boolean;
+  color: THREE.Color;
+}
+interface ClipResource { clip: VideoClip; video: HTMLVideoElement; texture: THREE.VideoTexture; color: THREE.Color }
+interface PictureResource { key: string; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; aspect: number; hasAlpha: boolean; color: THREE.Color }
+interface Slot {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  canvasTex: THREE.CanvasTexture;
-  videoEl: HTMLVideoElement | null;
-  videoTex: THREE.VideoTexture | null;
+  /** Volumetric edge smoke, a child of the layer so it travels with it. */
+  smoke: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   progress: number;
   segmentId: number;
-  panSign: number;
-  targetRimColor: THREE.Color;
+  item: QueueItem | null;
 }
 
-function sampleImageInfo(
-  source: CanvasImageSource,
-  sampleCtx: CanvasRenderingContext2D,
-): { color: THREE.Color; hasAlpha: boolean } {
-  sampleCtx.clearRect(0, 0, 16, 16);
-  sampleCtx.drawImage(source, 0, 0, 16, 16);
-  const data = sampleCtx.getImageData(0, 0, 16, 16).data;
-  let bestScore = -1;
-  let bestR = 180;
-  let bestG = 120;
-  let bestB = 80;
-  let transparentPixels = 0;
-
+function sampleImageInfo(source: CanvasImageSource, ctx: CanvasRenderingContext2D): { color: THREE.Color; hasAlpha: boolean } {
+  ctx.clearRect(0, 0, 16, 16);
+  ctx.drawImage(source, 0, 0, 16, 16);
+  const data = ctx.getImageData(0, 0, 16, 16).data;
+  let best = -1; let r = 180; let g = 120; let b = 80; let transparent = 0;
   for (let i = 0; i < data.length; i += 4) {
-    const r = data[i] ?? 0;
-    const g = data[i + 1] ?? 0;
-    const b = data[i + 2] ?? 0;
-    const a = data[i + 3] ?? 0;
-    if (a < 235) transparentPixels++;
-    if (a < 128) continue;
-    const maxC = Math.max(r, g, b);
-    const minC = Math.min(r, g, b);
-    const sat = maxC - minC;
-    const lum = (r + g + b) / 3;
-    // Prefer vivid, mid-bright colors from the image
-    const lumWeight = lum > 25 && lum < 235 ? 1.0 : 0.25;
-    const score = (sat * 1.6 + 20) * lumWeight;
-    if (score > bestScore) {
-      bestScore = score;
-      bestR = r;
-      bestG = g;
-      bestB = b;
-    }
+    const pr = data[i] ?? 0; const pg = data[i + 1] ?? 0; const pb = data[i + 2] ?? 0; const pa = data[i + 3] ?? 0;
+    if (pa < 235) transparent++;
+    if (pa < 128) continue;
+    const sat = Math.max(pr, pg, pb) - Math.min(pr, pg, pb);
+    const lum = (pr + pg + pb) / 3;
+    // Prefer vivid, mid-bright colours: they make a believable glow.
+    const score = (sat * 1.6 + 20) * (lum > 25 && lum < 235 ? 1 : 0.25);
+    if (score > best) { best = score; r = pr; g = pg; b = pb; }
   }
-  return {
-    color: new THREE.Color(bestR / 255, bestG / 255, bestB / 255),
-    hasAlpha: transparentPixels > 8,
-  };
+  return { color: new THREE.Color(r / 255, g / 255, b / 255), hasAlpha: transparent > 8 };
 }
+
+const hash = (n: number) => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
 export class MediaDepthQueue {
+  /** The flying layers. */
   readonly group = new THREE.Group();
-  private slots: DepthSlot[] = [];
-  private mode: MediaMode = 'demo';
+  /** Additive overlays, kept apart from the layers (empty: no light streak by design). */
+  readonly overlay = new THREE.Group();
+  private slots: Slot[] = [];
+  private readonly slotCount: number;
+  private readonly maxImageSide: number;
+  private readonly lowTier: boolean;
+  private items: QueueItem[] = [];
+  private activeCount = 0;
+  private nextSegmentId = 0;
   private targetOnFrame = false;
   private playing = true;
   private suspended = false;
-  setPlaying(playing: boolean): void {
-    this.playing = playing;
-    this.syncPlayback();
-  }
-  setSuspended(suspended: boolean): void {
-    this.suspended = suspended;
-    this.syncPlayback();
-  }
-  private syncPlayback(): void {
-    for (const slot of this.slots) {
-      if (!slot.videoEl) continue;
-      if (this.playing && !this.suspended && this.videoPlacements[slot.index]?.visible !== false) {
-        if (slot.videoEl.paused) void slot.videoEl.play().catch(() => {});
-      }
-      else slot.videoEl.pause();
-    }
-  }
-  getTargetVideoTexture(): THREE.VideoTexture | null {
-    return this.mode === 'video' && this.videoPlacements[0]?.visible !== false ? this.slots[0]?.videoTex ?? null : null;
-  }
-  private photoFrames: PhotoFrame[] = [];
-  private videoClips: VideoClip[] = [];
-  private videoUrl: string | null = null;
-  private nextSegmentId = SLOT_COUNT;
-  private palette: PaletteSwatch[] = [];
   private unmuteVideo = false;
-  private smokeBlend = 0.78;
+  private visibility = 0;
+  private smokeBlend = 0.6;
+  private frameScale = 1;
+  private frameSpread = 1;
+  private frameDepth = 1;
+  private palette: PaletteSwatch[];
   private videoPlacements: MediaPlacement[] = [];
   private photoPlacements: MediaPlacement[] = [];
-
-  setPlacements(videos: MediaPlacement[], photos: MediaPlacement[]): void {
-    this.videoPlacements = videos;
-    this.photoPlacements = photos;
-    this.syncPlayback();
-  }
-  private frameScale = 1.0;
-  private frameSpread = 1.0;
-  private frameDepth = 1.0;
-  private visibility = 0;
-  private sampleCanvas: HTMLCanvasElement;
+  private textPlacements: MediaPlacement[] = [];
+  private savedOrder: readonly string[] = [];
+  private clips: ClipResource[] = [];
+  private photos: PictureResource[] = [];
+  private texts: PictureResource[] = [];
+  private demos: PictureResource[] = [];
+  private offscreen = new Set<number>();
   private sampleCtx: CanvasRenderingContext2D;
-  private photoInfoCache = new Map<string, { color: THREE.Color; hasAlpha: boolean }>();
-  private videoSampleTimer = 0;
+  private sampleTimer = 0;
   private pendingLoads = new Set<() => void>();
   private loadGeneration = 0;
+  private videoUrl: string | null = null;
+  private heroColor = new THREE.Color(1, 1, 1);
+  private heroStrength = 0;
 
-  constructor(initialPalette: PaletteSwatch[]) {
+  constructor(initialPalette: PaletteSwatch[], options: { lowTier?: boolean } = {}) {
     this.palette = initialPalette;
-    this.sampleCanvas = document.createElement('canvas');
-    this.sampleCanvas.width = 16;
-    this.sampleCanvas.height = 16;
-    this.sampleCtx = this.sampleCanvas.getContext('2d', { willReadFrequently: true })!;
-    const geom = new THREE.PlaneGeometry(2.15, 1.21, 1, 1);
+    this.lowTier = !!options.lowTier;
+    this.slotCount = this.lowTier ? 4 : 6;
+    this.maxImageSide = this.lowTier ? 768 : 1024;
+    const sample = document.createElement('canvas');
+    sample.width = 16; sample.height = 16;
+    this.sampleCtx = sample.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
 
-    for (let i = 0; i < SLOT_COUNT; i++) {
+    for (let k = 0; k < 4; k++) {
       const canvas = document.createElement('canvas');
-      canvas.width = CANVAS_W;
-      canvas.height = CANVAS_H;
-      const ctx = canvas.getContext('2d')!;
-      const canvasTex = new THREE.CanvasTexture(canvas);
-      canvasTex.colorSpace = THREE.SRGBColorSpace;
-      canvasTex.minFilter = THREE.LinearFilter;
-      canvasTex.magFilter = THREE.LinearFilter;
+      canvas.width = DEMO_W; canvas.height = DEMO_H;
+      this.demos.push({ key: `demo-${k}`, canvas, texture: this.canvasTexture(canvas), aspect: DEMO_W / DEMO_H, hasAlpha: false, color: this.getPaletteColor(k) });
+    }
 
-      const rim = this.getPaletteColor(i);
-      const mat = createDepthMediaShaderMaterial(canvasTex, rim);
-      mat.uniforms.uSeed!.value = (i + 1) * 0.27;
-
+    const geom = new THREE.PlaneGeometry(1, 1, 1, 1);
+    const smokeGeom = createLayerSmokeGeometry(this.lowTier ? 8 : 14);
+    for (let i = 0; i < this.slotCount; i++) {
+      const mat = createLayerShaderMaterial(this.demos[0]!.texture, this.lowTier);
       const mesh = new THREE.Mesh(geom, mat);
       mesh.visible = false;
+      const smoke = new THREE.Mesh(smokeGeom, createLayerSmokeMaterial(this.demos[0]!.texture, this.lowTier));
+      smoke.frustumCulled = false;
+      mesh.add(smoke);
       this.group.add(mesh);
-
-      // Slot 0 starts near the front-hero focal zone (progress = 0.64), subsequent slots staggered behind
-      const initialProgress = ((0.64 - i * 0.25) + 1.0) % 1.0;
-
-      this.slots.push({
-        index: i,
-        mesh,
-        canvas,
-        ctx,
-        canvasTex,
-        videoEl: null,
-        videoTex: null,
-        progress: initialProgress,
-        segmentId: i,
-        panSign: i % 2 === 0 ? 1 : -1,
-        targetRimColor: rim.clone(),
-      });
+      this.slots.push({ mesh, smoke, progress: 0, segmentId: i, item: null });
     }
+    this.rebuildItems();
+  }
+
+  private canvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    return tex;
   }
 
   private getPaletteColor(idx: number): THREE.Color {
@@ -168,41 +165,43 @@ export class MediaDepthQueue {
     return new THREE.Color(p.r / 255, p.g / 255, p.b / 255);
   }
 
+  // ---- settings ---------------------------------------------------------------
+
+  setPlacements(videos: MediaPlacement[], photos: MediaPlacement[], texts: MediaPlacement[] = this.textPlacements): void {
+    this.videoPlacements = videos;
+    this.photoPlacements = photos;
+    this.textPlacements = texts;
+    this.syncPlayback();
+  }
   setPalette(palette: PaletteSwatch[]): void {
     this.palette = palette;
-    for (const s of this.slots) {
-      s.mesh.material.uniforms.uRimColor!.value.copy(this.getPaletteColor(s.index));
-    }
+    this.demos.forEach((d, k) => d.color.copy(this.getPaletteColor(k)));
   }
-
-  setSmokeBlend(blend: number): void {
-    this.smokeBlend = blend;
-    for (const s of this.slots) {
-      s.mesh.material.uniforms.uSmokeBlend!.value = blend;
-    }
+  setSmokeBlend(blend: number): void { this.smokeBlend = blend; }
+  /** Apply the creator's dragged order. Unchanged orders do not restart the flight. */
+  setLayerOrder(order: readonly string[]): void {
+    if (order.join() === this.savedOrder.join()) return;
+    this.savedOrder = [...order];
+    this.rebuildItems();
   }
+  setFrameScale(scale: number): void { this.frameScale = scale; }
+  setFrameSpread(spread: number): void { this.frameSpread = spread; }
+  setFrameDepth(depth: number): void { this.frameDepth = depth; }
+  setUnmuteVideo(unmute: boolean): void { this.unmuteVideo = unmute; this.updateVideoAudio(); }
+  setPlaying(playing: boolean): void { this.playing = playing; this.syncPlayback(); }
+  setSuspended(suspended: boolean): void { this.suspended = suspended; this.syncPlayback(); }
 
-  setFrameScale(scale: number): void {
-    this.frameScale = scale;
-  }
-
-  setFrameSpread(spread: number): void {
-    this.frameSpread = spread;
-  }
-
-  setFrameDepth(depth: number): void {
-    this.frameDepth = depth;
-  }
-
-  setUnmuteVideo(unmute: boolean): void {
-    this.unmuteVideo = unmute;
-    if (this.mode === 'video') {
-      this.updateVideoAudio();
-    }
-  }
-
+  /** 'demo' only while nothing has been uploaded; any video, picture or text makes it 'media'. */
   getMode(): MediaMode {
-    return this.mode;
+    return this.clips.length + this.photos.length + this.texts.length > 0 ? 'media' : 'demo';
+  }
+  /** The first clip doubles as the target frame's video: same decoder, same texture. */
+  getTargetVideoTexture(): THREE.VideoTexture | null {
+    return this.videoPlacements[0]?.visible !== false ? this.clips[0]?.texture ?? null : null;
+  }
+  /** Colour and strength of the layer flying past right now, for tinting the room smoke. */
+  getHeroTint(): { color: THREE.Color; strength: number } {
+    return { color: this.heroColor, strength: this.heroStrength };
   }
 
   async warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
@@ -212,26 +211,19 @@ export class MediaDepthQueue {
     finally { this.slots.forEach((slot, i) => { slot.mesh.visible = visible[i]!; }); }
   }
 
+  // ---- media ------------------------------------------------------------------
+
   private clearVideoElements(): void {
     this.loadGeneration++;
     for (const cancel of [...this.pendingLoads]) cancel();
-    for (const s of this.slots) {
-      if (s.videoEl) {
-        s.videoEl.pause();
-        s.videoEl.removeAttribute('src');
-        s.videoEl.load();
-        s.videoEl = null;
-      }
-      if (s.videoTex) {
-        s.videoTex.dispose();
-        s.videoTex = null;
-      }
-      s.mesh.material.uniforms.uTex!.value = s.canvasTex;
+    for (const c of this.clips) {
+      c.video.pause();
+      c.video.removeAttribute('src');
+      c.video.load();
+      c.texture.dispose();
     }
-    if (this.videoUrl) {
-      URL.revokeObjectURL(this.videoUrl);
-      this.videoUrl = null;
-    }
+    this.clips = [];
+    if (this.videoUrl) { URL.revokeObjectURL(this.videoUrl); this.videoUrl = null; }
   }
 
   async setVideoFile(file: File): Promise<void> {
@@ -240,376 +232,341 @@ export class MediaDepthQueue {
     this.videoUrl = url;
   }
 
+  /** Replace the video layers. Pictures and text are untouched: every kind plays together. */
   async setVideoClips(clips: VideoClip[]): Promise<void> {
     this.clearVideoElements();
+    this.rebuildItems();
     const generation = this.loadGeneration;
-    this.videoClips = clips;
-    if (clips.length === 0) {
-      this.mode = this.photoFrames.length > 0 ? 'photos' : 'demo';
-      return;
+    // One decoder per clip, never one per slot.
+    const loads = clips.slice(0, 4).map((clip) => new Promise<ClipResource>((resolve, reject) => {
+      const video = document.createElement('video');
+      video.src = clip.url;
+      video.loop = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.crossOrigin = 'anonymous';
+      video.preload = 'auto';
+      const cleanup = () => {
+        clearTimeout(timer);
+        video.removeEventListener('canplay', ready);
+        video.removeEventListener('error', failed);
+        this.pendingLoads.delete(cancel);
+      };
+      const ready = () => {
+        cleanup();
+        const texture = new THREE.VideoTexture(video);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.generateMipmaps = false;
+        resolve({ clip, video, texture, color: new THREE.Color(0xd99b52) });
+      };
+      const cancel = () => {
+        cleanup(); video.pause(); video.removeAttribute('src'); video.load();
+        reject(new DOMException('Video loading cancelled', 'AbortError'));
+      };
+      const failed = () => {
+        cleanup(); video.pause(); video.removeAttribute('src'); video.load();
+        reject(new Error(`Could not decode video: ${clip.name}`));
+      };
+      const timer = setTimeout(failed, 30000);
+      this.pendingLoads.add(cancel);
+      video.addEventListener('canplay', ready, { once: true });
+      video.addEventListener('error', failed, { once: true });
+      video.load();
+    }));
+    const settled = await Promise.allSettled(loads);
+    const loaded = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+    if (generation !== this.loadGeneration) {
+      // A newer call replaced these clips while they loaded.
+      for (const c of loaded) { c.video.pause(); c.video.removeAttribute('src'); c.video.load(); c.texture.dispose(); }
+      const cancelled = settled.find((r) => r.status === 'rejected');
+      throw cancelled?.status === 'rejected' ? cancelled.reason : new DOMException('Video loading cancelled', 'AbortError');
     }
-
-    this.mode = 'video';
-    // One decoder per clip, including a single on-frame video. Never make four copies.
-    const activeSlots = Math.min(SLOT_COUNT, clips.length);
-
-    const loadPromises = this.slots.map(
-      (slot, i) =>
-        new Promise<void>((resolve, reject) => {
-          if (i >= activeSlots) {
-            slot.progress = ((0.64 - i * 0.25) + 1.0) % 1.0;
-            resolve();
-            return;
-          }
-          const clip = clips[i % clips.length]!;
-          const video = document.createElement('video');
-          video.src = clip.url;
-          video.loop = true;
-          video.muted = true;
-          video.playsInline = true;
-          video.crossOrigin = 'anonymous';
-          video.preload = 'auto';
-
-          const onLoaded = () => {
-            const tex = new THREE.VideoTexture(video);
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.minFilter = THREE.LinearFilter;
-            tex.magFilter = THREE.LinearFilter;
-            slot.videoEl = video;
-            slot.videoTex = tex;
-            slot.mesh.material.uniforms.uTex!.value = tex;
-            slot.segmentId = i;
-            slot.progress = ((0.64 - i * 0.25) + 1.0) % 1.0;
-            this.syncPlayback();
-            resolve();
-          };
-
-          const cleanup = () => {
-            clearTimeout(timer);
-            video.removeEventListener('canplay', ready);
-            video.removeEventListener('error', failed);
-            this.pendingLoads.delete(cancel);
-          };
-          const ready = () => { cleanup(); onLoaded(); };
-          const cancel = () => {
-            cleanup(); video.pause(); video.removeAttribute('src'); video.load();
-            reject(new DOMException('Video loading cancelled', 'AbortError'));
-          };
-          const failed = () => {
-            cleanup(); video.pause(); video.removeAttribute('src'); video.load();
-            reject(new Error(`Could not decode video: ${clip.name}`));
-          };
-          const timer = setTimeout(failed, 30000);
-          this.pendingLoads.add(cancel);
-          video.addEventListener('canplay', ready, { once: true });
-          video.addEventListener('error', failed, { once: true });
-          video.load();
-        }),
-    );
-
-    try { await Promise.all(loadPromises); }
-    catch (error) { if (generation === this.loadGeneration) this.clearVideoElements(); throw error; }
-    this.nextSegmentId = activeSlots;
+    const failure = settled.find((r) => r.status === 'rejected');
+    if (failure?.status === 'rejected') {
+      for (const c of loaded) { c.video.pause(); c.video.removeAttribute('src'); c.video.load(); c.texture.dispose(); }
+      this.rebuildItems();
+      throw failure.reason;
+    }
+    this.clips = loaded;
+    for (const c of loaded) c.color.copy(sampleImageInfo(c.video, this.sampleCtx).color);
+    this.rebuildItems();
+    this.syncPlayback();
     this.updateVideoAudio();
   }
 
+  /** Replace the picture layers. Videos and text keep playing. */
   setPhotoFrames(frames: PhotoFrame[]): void {
-    this.photoFrames = frames;
-    if (frames.length > 0) {
-      this.clearVideoElements();
-      this.mode = 'photos';
-      for (let i = 0; i < this.slots.length; i++) {
-        const s = this.slots[i]!;
-        s.segmentId = i;
-        s.progress = ((0.64 - i * 0.25) + 1.0) % 1.0;
-      }
-      this.nextSegmentId = Math.min(SLOT_COUNT, frames.length);
-    } else if (this.mode === 'photos') {
-      this.mode = 'demo';
-    }
+    const previous = new Map(this.photos.map((p) => [p.key, p]));
+    this.photos = frames.map((frame) => {
+      const kept = previous.get(frame.id);
+      if (kept) { previous.delete(frame.id); return kept; }
+      return this.pictureFromImage(frame.id, frame.image);
+    });
+    for (const unused of previous.values()) unused.texture.dispose();
+    this.rebuildItems();
   }
 
+  /** Replace the text layers. */
+  setTexts(texts: GalleryText[]): void {
+    const previous = new Map(this.texts.map((t) => [t.key, t]));
+    this.texts = texts.map((layer) => {
+      const key = JSON.stringify([layer.text, layer.style, layer.color]);
+      const kept = previous.get(key);
+      if (kept) { previous.delete(key); return kept; }
+      return this.pictureFromText(key, layer);
+    });
+    for (const unused of previous.values()) unused.texture.dispose();
+    this.rebuildItems();
+  }
+
+  /** Remove every uploaded layer and show the placeholder reel. */
   useDemoReel(): void {
     this.clearVideoElements();
-    this.photoFrames = [];
-    this.mode = 'demo';
-    for (let i = 0; i < this.slots.length; i++) {
-      const s = this.slots[i]!;
-      s.segmentId = i;
-      s.progress = ((0.64 - i * 0.25) + 1.0) % 1.0;
-    }
-    this.nextSegmentId = SLOT_COUNT;
+    this.setPhotoFrames([]);
+    this.setTexts([]);
+  }
+
+  /** Downscale once at upload so phones never hold full-size camera photos on the GPU. */
+  private pictureFromImage(key: string, image: HTMLImageElement): PictureResource {
+    const w0 = Math.max(1, image.naturalWidth || image.width || 1);
+    const h0 = Math.max(1, image.naturalHeight || image.height || 1);
+    const scale = Math.min(1, this.maxImageSide / Math.max(w0, h0));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w0 * scale));
+    canvas.height = Math.max(1, Math.round(h0 * scale));
+    canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const info = sampleImageInfo(image, this.sampleCtx);
+    return { key, canvas, texture: this.canvasTexture(canvas), aspect: w0 / h0, hasAlpha: info.hasAlpha, color: info.color };
+  }
+
+  private pictureFromText(key: string, layer: GalleryText): PictureResource {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+    const typewriter = layer.style === 'typewriter';
+    const size = typewriter ? 64 : 92;
+    const font = typewriter ? `600 ${size}px "Courier New", ui-monospace, monospace` : `800 ${size}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+    const lines = wrapLayerText(typewriter ? layer.text : layer.text.toUpperCase(), typewriter ? 26 : 16);
+    const lineHeight = size * 1.22;
+    const pad = size * 0.7;
+    ctx.font = font;
+    const widest = Math.max(...lines.map((l) => ctx.measureText?.(l).width ?? l.length * size * 0.6));
+    canvas.width = Math.min(2048, Math.ceil(widest + pad * 2));
+    canvas.height = Math.ceil(lines.length * lineHeight + pad * 2);
+    // Resizing resets the context, so set the font again.
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const color = new THREE.Color(layer.color);
+    const draw = (blur: number, fill: string) => {
+      ctx.shadowColor = layer.color;
+      ctx.shadowBlur = blur;
+      ctx.fillStyle = fill;
+      lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, pad + lineHeight * (i + 0.5)));
+    };
+    draw(size * 0.45, layer.color); // soft coloured glow
+    draw(0, typewriter ? layer.color : '#ffffff'); // crisp letters
+    return { key, canvas, texture: this.canvasTexture(canvas), aspect: canvas.width / canvas.height, hasAlpha: true, color };
+  }
+
+  // ---- queue ------------------------------------------------------------------
+
+  private rebuildItems(): void {
+    const order = layerOrder({ video: this.clips.length, photo: this.photos.length, text: this.texts.length },
+      this.targetOnFrame && this.clips.length > 0, this.savedOrder);
+    const asItem = (kind: QueueItem['kind'], index: number, r: { texture: THREE.Texture; color: THREE.Color }, aspect: number, hasAlpha: boolean): QueueItem =>
+      ({ kind, index, texture: r.texture, aspect, hasAlpha, isVideo: kind === 'video', color: r.color });
+    this.items = order.map(({ kind, index }) => {
+      if (kind === 'video') {
+        const c = this.clips[index]!;
+        return asItem('video', index, c, c.video.videoWidth && c.video.videoHeight ? c.video.videoWidth / c.video.videoHeight : 16 / 9, false);
+      }
+      const r = (kind === 'photo' ? this.photos : this.texts)[index]!;
+      return asItem(kind, index, r, r.aspect, r.hasAlpha);
+    });
+    if (this.getMode() === 'demo') this.items = this.demos.map((d, k) => asItem('demo', k, d, d.aspect, false));
+    // A few layers are repeated (sharing one texture and decoder) so the air is always layered.
+    this.activeCount = this.getMode() === 'demo' ? this.items.length : Math.min(this.slotCount, this.items.length * 3);
+    // Spread the active layers evenly along the flight so they overlap like a collage.
+    this.slots.forEach((slot, i) => {
+      slot.progress = ((0.42 - i / Math.max(1, this.activeCount)) % 1 + 1) % 1;
+      slot.segmentId = i;
+      slot.item = null;
+      if (i >= this.activeCount) slot.mesh.visible = false;
+    });
+    this.nextSegmentId = this.activeCount;
+    this.offscreen.clear();
+    this.syncPlayback();
+  }
+
+  private placementFor(item: QueueItem): MediaPlacement {
+    const list = item.kind === 'video' ? this.videoPlacements : item.kind === 'photo' ? this.photoPlacements
+      : item.kind === 'text' ? this.textPlacements : [];
+    return list[item.index] ?? DEFAULT_MEDIA_PLACEMENT;
+  }
+
+  private clipWanted(index: number): boolean {
+    return this.playing && !this.suspended && this.videoPlacements[index]?.visible !== false && !this.offscreen.has(index);
+  }
+
+  private syncPlayback(): void {
+    this.clips.forEach((c, index) => {
+      if (this.clipWanted(index)) { if (c.video.paused) void c.video.play().catch(() => {}); }
+      else if (!c.video.paused) c.video.pause();
+    });
   }
 
   private updateVideoAudio(): void {
-    // Single-hero audio crossfade: unmute only the slot closest to the hero focal zone (progress ~0.55..0.75)
-    let heroSlot: DepthSlot | null = null;
-    let bestScore = -1;
-    for (const s of this.slots) {
-      if (!s.videoEl) continue;
-      if (this.targetOnFrame && s.index !== 0) continue;
-      if (this.videoPlacements[s.index % Math.max(1, this.videoClips.length)]?.visible === false) continue;
-      const dist = Math.abs(s.progress - 0.65);
-      const score = 1 - dist;
-      if (score > bestScore) {
-        bestScore = score;
-        heroSlot = s;
-      }
-    }
-
-    for (const s of this.slots) {
-      if (!s.videoEl) continue;
-      const shouldHear = this.unmuteVideo && this.visibility > 0.15 && s === heroSlot;
-      s.videoEl.muted = !shouldHear;
-      if (shouldHear) {
-        const fade = this.targetOnFrame ? 1 : Math.max(0, Math.min(1, 1 - Math.abs(s.progress - 0.65) * 2.5));
-        s.videoEl.volume = fade * this.visibility;
-      }
-    }
-  }
-
-  private drawPhotoSlot(slot: DepthSlot, elapsed: number): void {
-    const count = this.photoFrames.length;
-    if (count === 0) return;
-    const photo = this.photoFrames[slot.segmentId % count]!;
-    const img = photo.image;
-    const ctx = slot.ctx;
-
-    let info = this.photoInfoCache.get(photo.id);
-    if (!info) {
-      info = sampleImageInfo(img, this.sampleCtx);
-      this.photoInfoCache.set(photo.id, info);
-    }
-
-    ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-
-    // Preserve transparent PNG cutouts (contain-fit, no dark rectangle background!)
-    const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
-    const targetRatio = CANVAS_W / CANVAS_H;
-    const zoom = info.hasAlpha ? 0.94 + 0.08 * (1 - slot.progress) : 1.06 + 0.14 * (1 - slot.progress);
-    const panX = slot.panSign * (slot.progress - 0.5) * 18;
-    const panY = Math.sin(elapsed * 0.35 + slot.index) * 6;
-
-    let drawW = CANVAS_W * zoom;
-    let drawH = CANVAS_H * zoom;
-    if (info.hasAlpha) {
-      if (imgRatio > targetRatio) {
-        drawH = drawW / imgRatio;
-      } else {
-        drawW = drawH * imgRatio;
-      }
+    let hero: ClipResource | null = null;
+    let fade = 0;
+    if (this.targetOnFrame && this.clips[0] && this.videoPlacements[0]?.visible !== false) {
+      hero = this.clips[0]; fade = 1;
     } else {
-      if (imgRatio > targetRatio) {
-        drawW = drawH * imgRatio;
-      } else {
-        drawH = drawW / imgRatio;
+      let best = Infinity;
+      for (const slot of this.slots) {
+        if (!slot.mesh.visible || slot.item?.kind !== 'video') continue;
+        const d = Math.abs(slot.progress - HERO_PROGRESS);
+        if (d < best) { best = d; hero = this.clips[slot.item.index] ?? null; fade = Math.max(0, 1 - d * 2.2); }
       }
     }
-
-    const dx = (CANVAS_W - drawW) * 0.5 + panX;
-    const dy = (CANVAS_H - drawH) * 0.5 + panY;
-    ctx.drawImage(img, dx, dy, drawW, drawH);
-
-    slot.mesh.material.uniforms.uIsPng!.value = info.hasAlpha ? 1.0 : 0.0;
-
-    // Blend this photo's palette color with the adjacent frame's color for smooth front-back transitions
-    const nextPhoto = this.photoFrames[(slot.segmentId + 1) % count]!;
-    let nextInfo = this.photoInfoCache.get(nextPhoto.id);
-    if (!nextInfo) {
-      nextInfo = sampleImageInfo(nextPhoto.image, this.sampleCtx);
-      this.photoInfoCache.set(nextPhoto.id, nextInfo);
+    for (const c of this.clips) {
+      const hear = this.unmuteVideo && this.visibility > 0.15 && c === hero;
+      c.video.muted = !hear;
+      if (hear) c.video.volume = Math.min(1, fade * this.visibility);
     }
-    const basePal = this.getPaletteColor(slot.segmentId);
-    slot.targetRimColor.copy(info.color).lerp(nextInfo.color, 0.30).lerp(basePal, 0.14);
-
-    if (!info.hasAlpha) {
-      const leak = ctx.createRadialGradient(
-        ((slot.progress * 1.4 - 0.2) % 1.4) * CANVAS_W,
-        CANVAS_H * 0.25,
-        10,
-        ((slot.progress * 1.4 - 0.2) % 1.4) * CANVAS_W,
-        CANVAS_H * 0.25,
-        220,
-      );
-      leak.addColorStop(
-        0,
-        `rgba(${Math.round(slot.targetRimColor.r * 255)}, ${Math.round(slot.targetRimColor.g * 255)}, ${Math.round(slot.targetRimColor.b * 255)}, 0.26)`,
-      );
-      leak.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = leak;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    }
-
-    slot.canvasTex.needsUpdate = true;
   }
 
-  private drawDemoSlot(slot: DepthSlot, elapsed: number): void {
-    const ctx = slot.ctx;
-    const ch = slot.segmentId % 4;
-    const c1 = this.getPaletteColor(ch);
-    const c2 = this.getPaletteColor(ch + 1);
-    const c3 = this.getPaletteColor(ch + 2);
-    slot.mesh.material.uniforms.uIsPng!.value = 0.0;
-    slot.targetRimColor.copy(c1).lerp(c2, 0.35).lerp(c3, 0.15);
-    const rgb1 = `${Math.round(c1.r * 255)}, ${Math.round(c1.g * 255)}, ${Math.round(c1.b * 255)}`;
-    const rgb2 = `${Math.round(c2.r * 255)}, ${Math.round(c2.g * 255)}, ${Math.round(c2.b * 255)}`;
-
-    const bg = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-    bg.addColorStop(0, '#0f0c16');
-    bg.addColorStop(0.5, `rgba(${rgb1}, 0.55)`);
-    bg.addColorStop(1, '#120e1b');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-    // Palette-matched geometric / cinematic light rays & motion graphics
+  private drawDemo(d: PictureResource, k: number, elapsed: number): void {
+    const ctx = d.canvas.getContext('2d') as CanvasRenderingContext2D;
+    const c1 = this.getPaletteColor(k); const c2 = this.getPaletteColor(k + 1);
+    d.color.copy(c1).lerp(c2, 0.35);
+    const rgb = (c: THREE.Color) => `${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}`;
+    const bg = ctx.createLinearGradient(0, 0, DEMO_W, DEMO_H);
+    bg.addColorStop(0, '#0f0c16'); bg.addColorStop(0.5, `rgba(${rgb(c1)}, 0.55)`); bg.addColorStop(1, '#120e1b');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, DEMO_W, DEMO_H);
     ctx.save();
-    ctx.translate(CANVAS_W * 0.5, CANVAS_H * 0.5);
-    ctx.rotate(elapsed * 0.18 * (ch % 2 === 0 ? 1 : -1) + ch * 0.8);
+    ctx.translate(DEMO_W / 2, DEMO_H / 2);
+    ctx.rotate(elapsed * 0.18 * (k % 2 ? -1 : 1) + k * 0.8);
     for (let r = 0; r < 6; r++) {
       ctx.rotate(Math.PI / 3);
       const ray = ctx.createLinearGradient(0, 0, 260, 0);
-      ray.addColorStop(0, `rgba(${rgb2}, 0.42)`);
-      ray.addColorStop(1, 'rgba(0,0,0,0)');
+      ray.addColorStop(0, `rgba(${rgb(c2)}, 0.42)`); ray.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = ray;
-      ctx.beginPath();
-      ctx.moveTo(0, -14);
-      ctx.lineTo(260, -48);
-      ctx.lineTo(260, 48);
-      ctx.lineTo(0, 14);
-      ctx.closePath();
-      ctx.fill();
+      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(260, -48); ctx.lineTo(260, 48); ctx.lineTo(0, 14); ctx.closePath(); ctx.fill();
     }
     ctx.restore();
-
-    // Floating concentric rings / prism arcs
-    ctx.strokeStyle = `rgba(${rgb2}, 0.68)`;
-    ctx.lineWidth = 3;
-    const rad = 46 + Math.sin(elapsed * 1.4 + ch) * 18;
-    ctx.beginPath();
-    ctx.arc(CANVAS_W * 0.5, CANVAS_H * 0.5, rad, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(255,244,225,0.55)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(CANVAS_W * 0.5, CANVAS_H * 0.5, rad * 1.55, elapsed * 0.5, elapsed * 0.5 + Math.PI * 1.3);
-    ctx.stroke();
-
-    // Subtle chapter caption
+    ctx.strokeStyle = `rgba(${rgb(c2)}, 0.68)`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(DEMO_W / 2, DEMO_H / 2, 46 + Math.sin(elapsed * 1.4 + k) * 18, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = 'rgba(255,248,238,0.82)';
     ctx.font = '600 13px system-ui, sans-serif';
-    ctx.letterSpacing = '2px';
-    const labels = ['CHAPTER I · PIGMENT DRIFT', 'CHAPTER II · STUDIO LIGHT', 'CHAPTER III · CHROMATIC FLOW', 'CHAPTER IV · REFORMATION'];
-    ctx.fillText(labels[ch] ?? '', 24, CANVAS_H - 22);
-
-    slot.canvasTex.needsUpdate = true;
+    ctx.fillText(['PREVIEW · ADD A VIDEO', 'PREVIEW · ADD A PICTURE', 'PREVIEW · ADD TEXT', 'PREVIEW · YOUR LAYERS'][k] ?? '', 24, DEMO_H - 22);
+    d.texture.needsUpdate = true;
   }
 
   update(dt: number, elapsed: number, visibility: number, targetOnFrame = false, playing = true): void {
     if (this.playing !== playing) this.setPlaying(playing);
     this.visibility = visibility;
-    this.targetOnFrame = targetOnFrame;
+    if (targetOnFrame !== this.targetOnFrame) { this.targetOnFrame = targetOnFrame; this.rebuildItems(); }
 
-    // ZERO DUPLICATE GUARANTEE for Multi-Photo & Multi-Video Stacks:
-    const activeCount =
-      this.mode === 'photos'
-        ? Math.min(SLOT_COUNT, Math.max(1, this.photoFrames.length))
-        : this.mode === 'video'
-          ? Math.min(SLOT_COUNT, this.videoClips.length)
-          : SLOT_COUNT;
-
-    const advanceRate = 0.095; // smooth back-to-front conveyor pace
+    this.sampleTimer += dt;
+    const sampleNow = this.sampleTimer >= 0.25;
+    if (sampleNow) this.sampleTimer = 0;
+    let heroDist = Infinity;
+    const shownClips = new Set<number>();
 
     for (let i = 0; i < this.slots.length; i++) {
       const slot = this.slots[i]!;
-      if (targetOnFrame && this.mode === 'video' && i % Math.max(1, this.videoClips.length) === 0) {
-        // The main clip belongs to the target, not the moving queue. Never seek it as a queue slot wraps.
-        slot.mesh.visible = false;
-        continue;
-      }
-      if (i >= activeCount || visibility <= 0.01) {
-        slot.mesh.visible = false;
-        continue;
-      }
-
-      slot.mesh.visible = true;
-
+      const mesh = slot.mesh;
+      if (i >= this.activeCount) { mesh.visible = false; continue; }
       if (visibility > 0.05) {
-        slot.progress += dt * advanceRate;
-        if (slot.progress >= 1.0) {
-          slot.progress -= 1.0;
+        slot.progress += dt * ADVANCE_RATE;
+        while (slot.progress >= 1) {
+          slot.progress -= 1;
           slot.segmentId = this.nextSegmentId++;
-          // Let video playback loop naturally; repositioning a frame must not seek its decoder.
+          // A wrapping layer never seeks its video: playback loops on its own.
         }
       }
+      const item = this.items[slot.segmentId % this.items.length]!;
+      slot.item = item;
+      if (item.kind === 'video') shownClips.add(item.index);
+      const placement = this.placementFor(item);
+      if (visibility <= 0.01 || !placement.visible) { mesh.visible = false; continue; }
 
-      // REVERSED Marvel-intro conveyor: emerge in front camera smoke (Z_FRONT) and glide BACKWARD (Z_BACK)
-      const zFront = THREE.MathUtils.lerp(1.5, Z_FRONT, this.frameDepth);
-      const z = THREE.MathUtils.lerp(zFront, Z_BACK, slot.progress);
-      const side = slot.segmentId % 2 === 0 ? -1 : 1;
-      const centerDist = (0.22 + 1.02 * Math.pow(1 - slot.progress, 1.2)) * this.frameSpread;
-      const swayX = THREE.MathUtils.clamp(
-        side * centerDist + Math.sin(elapsed * 0.28 + slot.index * 1.9) * 0.14,
-        -3.2,
-        3.2,
-      );
-      const swayY = THREE.MathUtils.clamp(
-        0.18 + ((slot.segmentId % 3) - 1) * 0.22 * this.frameSpread + Math.cos(elapsed * 0.24 + slot.index * 1.5) * 0.08,
-        -0.85,
-        1.45,
-      );
+      // Flight: emerge large beside the camera, then glide back into the frame on its own lane.
+      const p = slot.progress;
+      const depthT = 1 - Math.pow(1 - p, 1.6);
+      // A compact cluster: layers overlap at different real depths, so orbiting shows true parallax.
+      const zFront = THREE.MathUtils.lerp(1.4, 2.9, this.frameDepth);
+      const lane = slot.segmentId * 2.39996 + 0.6; // golden-angle lanes never stack two layers
+      const radius = (0.22 + 0.78 * (1 - depthT)) * this.frameSpread;
+      const x = THREE.MathUtils.clamp(Math.cos(lane) * radius * 1.2 + Math.sin(elapsed * 0.27 + i * 1.9) * 0.07, -3.2, 3.2);
+      const y = THREE.MathUtils.clamp(0.24 + Math.sin(lane) * radius * 0.5 + Math.cos(elapsed * 0.23 + i * 1.5) * 0.05, -0.85, 1.45);
+      const z = THREE.MathUtils.lerp(zFront, Z_BACK, depthT);
+      const wideFit = Math.min(1, MAX_WIDE / item.aspect);
+      const height = THREE.MathUtils.lerp(1.5, 0.72, Math.pow(depthT, 0.85)) * this.frameScale * wideFit;
+      const placed = placeMedia({ x, y, z, scale: height }, placement);
+      const span = 1 + 2 * LAYER_PAD;
+      const width = placed.width * item.aspect;
+      mesh.position.set(placed.x, placed.y, placed.z);
+      mesh.rotation.set(0, -placed.x * 0.14 * (1 - depthT), placed.rotation + (hash(slot.segmentId) - 0.5) * 0.1 * (1 - depthT));
+      mesh.scale.set(width * span, placed.height * span, 1);
+      mesh.renderOrder = 10 + Math.round((1 - depthT) * 100);
+      mesh.visible = true;
 
-      // Front-most emerging frame is hero-sized (2.35), shrinking smoothly as it moves backward into the frame (0.70)
-      const scale = THREE.MathUtils.lerp(2.35, 0.70, Math.pow(slot.progress, 0.85)) * this.frameScale;
+      if (item.kind === 'demo') this.drawDemo(this.demos[item.index]!, item.index, elapsed);
+      else if (item.kind === 'video' && sampleNow) {
+        const c = this.clips[item.index];
+        if (c && c.video.readyState >= 2) c.color.lerp(sampleImageInfo(c.video, this.sampleCtx).color, 0.6);
+      }
 
-      const placement = (this.mode === 'photos'
-        ? this.photoPlacements[slot.segmentId % Math.max(1, this.photoFrames.length)]
-        : this.mode === 'video' ? this.videoPlacements[slot.index % Math.max(1, this.videoClips.length)] : undefined)
-        ?? DEFAULT_MEDIA_PLACEMENT;
-      const placed = placeMedia({ x: swayX, y: swayY, z, scale }, placement);
-      if (!placement.visible) { slot.mesh.visible = false; continue; }
-      slot.mesh.position.set(placed.x, placed.y, placed.z);
-      slot.mesh.rotation.set(0, -side * 0.08 * (1 - slot.progress), placed.rotation);
-      slot.mesh.scale.set(placed.width, placed.height, placed.size);
-      slot.mesh.renderOrder = 10 + Math.round((1 - slot.progress) * 100);
-
-      const u = slot.mesh.material.uniforms;
+      const u = mesh.material.uniforms;
+      u.uTex!.value = item.texture;
+      u.uIsVideo!.value = item.isVideo ? 1 : 0;
+      u.uHasAlpha!.value = item.hasAlpha ? 1 : 0;
+      u.uAspect!.value = width / Math.max(0.001, placed.height);
       u.uTime!.value = elapsed;
-      u.uProgress!.value = slot.progress;
-      u.uVisibility!.value = placement.visible ? visibility : 0;
+      u.uProgress!.value = p;
+      u.uVisibility!.value = visibility;
       u.uSmokeBlend!.value = this.smokeBlend;
+      u.uSeed!.value = hash(slot.segmentId + 7) * 3;
 
-      if (this.mode === 'photos') {
-        this.drawPhotoSlot(slot, elapsed);
-      } else if (this.mode === 'demo') {
-        this.drawDemoSlot(slot, elapsed);
-      } else if (this.mode === 'video' && slot.videoEl && slot.videoEl.readyState >= 2) {
-        slot.mesh.material.uniforms.uIsPng!.value = 0.0;
-        if (this.videoSampleTimer >= 0.25) {
-          const info = sampleImageInfo(slot.videoEl, this.sampleCtx);
-          const pal = this.getPaletteColor(slot.segmentId);
-          slot.targetRimColor.copy(info.color).lerp(pal, 0.25);
-        }
-      }
+      // 3D smoke puffs share the layer's texture, so their colour is the media's own at each edge.
+      const su = slot.smoke.material.uniforms;
+      su.uTex!.value = item.texture;
+      su.uIsVideo!.value = item.isVideo ? 1 : 0;
+      su.uHasAlpha!.value = item.hasAlpha ? 1 : 0;
+      su.uColor!.value.copy(item.color);
+      su.uSize!.value = placed.height * 0.42;
+      su.uTime!.value = elapsed;
+      su.uProgress!.value = p;
+      su.uVisibility!.value = visibility;
+      su.uAmount!.value = this.smokeBlend;
+      su.uSeed!.value = hash(slot.segmentId + 3);
+      slot.smoke.visible = this.smokeBlend > 0.02;
+      slot.smoke.renderOrder = mesh.renderOrder;
 
-      // Smoothly transition this frame's smoke aura color to match its image/video
-      u.uRimColor!.value.lerp(slot.targetRimColor, Math.min(1, dt * 6.0));
+      const d = Math.abs(p - HERO_PROGRESS);
+      if (d < heroDist) { heroDist = d; this.heroColor.lerp(item.color, Math.min(1, dt * 3)); }
     }
+    // The smoke keeps the colour of the media all the way through, easing between layers without dropping out.
+    const heroTarget = this.activeCount ? visibility : 0;
+    this.heroStrength += (heroTarget - this.heroStrength) * Math.min(1, dt * 2.5);
 
-    if (this.mode === 'video') {
-      this.videoSampleTimer = this.videoSampleTimer >= 0.25 ? 0 : this.videoSampleTimer + dt;
-      this.updateVideoAudio();
-    }
+    // Clips waiting their turn in a long mixed stack do not need a decoder running.
+    const offscreen = new Set(this.clips.map((_, k) => k).filter((k) => !shownClips.has(k) && !(this.targetOnFrame && k === 0)));
+    if (this.activeCount && [...offscreen].join() !== [...this.offscreen].join()) { this.offscreen = offscreen; this.syncPlayback(); }
+
+    this.updateVideoAudio();
   }
 
   dispose(): void {
     this.clearVideoElements();
-    for (let i = 0; i < this.slots.length; i++) {
-      const s = this.slots[i]!;
-      if (i === 0) s.mesh.geometry.dispose();
-      s.mesh.material.dispose();
-      s.canvasTex.dispose();
-    }
+    for (const r of [...this.photos, ...this.texts, ...this.demos]) r.texture.dispose();
+    this.photos = []; this.texts = []; this.demos = [];
+    this.slots[0]?.mesh.geometry.dispose();
+    this.slots[0]?.smoke.geometry.dispose();
+    for (const s of this.slots) { s.mesh.material.dispose(); s.smoke.material.dispose(); }
     this.slots = [];
   }
 }

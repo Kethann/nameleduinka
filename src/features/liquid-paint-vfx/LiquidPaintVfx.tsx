@@ -6,7 +6,8 @@ import { buildContentPack } from '../../content/exportPack';
 import { CloudPublishing } from './components/CloudPublishing';
 import { EditHistory } from '../../content/editHistory';
 import { finalizeGallery } from '../../content/finalizeGallery';
-import type { GalleryViewMode } from '../../content/gallerySettings';
+import { removeFromOrder } from '../../content/layerOrder';
+import type { GalleryText, GalleryViewMode } from '../../content/gallerySettings';
 import { CameraScanOverlay } from './components/CameraScanOverlay';
 import { GalleryModeSwitch } from './components/GalleryModeSwitch';
 import { WelcomeArtwork } from './components/WelcomeArtwork';
@@ -14,7 +15,7 @@ import { useGalleryView } from './useGalleryView';
 import { TimelineHud } from './components/TimelineHud';
 import { VfxDirectorPanel } from './components/VfxDirectorPanel';
 import { createGalleryVfx, type GalleryVfxController } from './engine/createGalleryVfx';
-import { DEFAULT_VFX_SETTINGS, type PhotoFrame, type VideoClip, type VfxHudState, type VfxSettings } from './types';
+import { DEFAULT_VFX_SETTINGS, type PhotoFrame, type TextLayer, type VideoClip, type VfxHudState, type VfxSettings } from './types';
 import './liquidPaintVfx.css';
 
 const INITIAL_HUD: VfxHudState = {
@@ -87,17 +88,19 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const controllerRef = useRef<GalleryVfxController | null>(null);
   const photoFramesRef = useRef<PhotoFrame[]>([]);
   const videoClipsRef = useRef<VideoClip[]>([]);
+  const textLayersRef = useRef<TextLayer[]>([]);
   const experienceRef = useRef<PreparedGalleryExperience | null>(null);
   const view = useGalleryView(controllerRef);
 
   const initialSettings: VfxSettings = creator
-    ? { ...DEFAULT_VFX_SETTINGS, targetVideo: true, cinematicCamera: false, cameraPreset: 'front-canvas', smokeDensity: 0.55, smokeSize: 0.8 }
+    ? { ...DEFAULT_VFX_SETTINGS, targetVideo: true, cinematicCamera: false, cameraPreset: 'front-canvas', smokeDensity: 0.55, smokeSize: 0.8, smokeBlend: 0.6 }
     : DEFAULT_VFX_SETTINGS;
   const [settings, setSettings] = useState<VfxSettings>(initialSettings);
   const targetSource = useRef<{ blob: Blob; aspect: number } | null>(null);
   const [hud, setHud] = useState<VfxHudState>(INITIAL_HUD);
   const [photoFrames, setPhotoFrames] = useState<PhotoFrame[]>([]);
   const [videoClips, setVideoClips] = useState<VideoClip[]>([]);
+  const [textLayers, setTextLayers] = useState<TextLayer[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState(false);
   const [scanning, setScanning] = useState(!creator);
@@ -176,10 +179,14 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     controllerRef.current?.updateSettings(next);
   }, [recordEdit]);
 
-  const removePlacement = useCallback((key: 'videoPlacements' | 'photoPlacements', index?: number) => {
+  const removePlacement = useCallback((key: 'videoPlacements' | 'photoPlacements' | 'textPlacements', index?: number) => {
     clearHistory();
     setSettings((prev) => {
-      const patch = { [key]: index === undefined ? [] : prev[key].filter((_, i) => i !== index) };
+      const kind = key === 'videoPlacements' ? 'video' : key === 'photoPlacements' ? 'photo' : 'text';
+      const patch = {
+        [key]: index === undefined ? [] : prev[key].filter((_, i) => i !== index),
+        layerOrder: removeFromOrder(prev.layerOrder, kind, index),
+      };
       editState.current = { ...editState.current, settings: { ...prev, ...patch } };
       controllerRef.current?.updateSettings(patch);
       return { ...prev, ...patch };
@@ -300,6 +307,31 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     });
   }, []);
 
+  const applyTexts = useCallback((next: TextLayer[]) => {
+    textLayersRef.current = next;
+    setTextLayers(next);
+    controllerRef.current?.setTexts(next);
+  }, []);
+
+  const handleAddText = useCallback((text: GalleryText) => {
+    if (textLayersRef.current.length >= 8) { showToast('Use up to eight text layers. Remove one before adding more.'); return; }
+    clearHistory(); setHasChanges(true);
+    applyTexts([...textLayersRef.current, { ...text, id: `text-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }]);
+    showToast('Added a text layer');
+  }, [applyTexts, showToast]);
+
+  const handleRemoveText = useCallback((id: string) => {
+    removePlacement('textPlacements', textLayersRef.current.findIndex((t) => t.id === id));
+    setHasChanges(true);
+    applyTexts(textLayersRef.current.filter((t) => t.id !== id));
+  }, [applyTexts, removePlacement]);
+
+  const handleClearLayers = useCallback(() => {
+    if (!window.confirm('Remove every video, picture and text layer? Your picture stays.')) return;
+    handleClearVideos(); handleClearPhotos();
+    removePlacement('textPlacements'); applyTexts([]);
+  }, [applyTexts, handleClearPhotos, handleClearVideos, removePlacement]);
+
   const handleDrop = useCallback(
     async (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
@@ -308,20 +340,14 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       const files = Array.from(e.dataTransfer.files);
       if (files.length === 0) return;
 
+      // Any mix works: the first picture becomes the target if there is none yet; the rest become layers.
       const videos = files.filter((f) => f.type.startsWith('video/'));
-      if (videos.length > 0) {
-        await handleAddVideos(videos);
-        return;
-      }
-
       const images = files.filter((f) => f.type.startsWith('image/'));
-      if (images.length > 1) {
-        await handleAddPhotos(images);
-      } else if (images.length === 1 && images[0]) {
-        await handleUploadArtwork(images[0]);
-      }
+      if (!hasTarget && images[0]) await handleUploadArtwork(images.shift()!);
+      if (videos.length > 0) await handleAddVideos(videos);
+      if (images.length > 0) await handleAddPhotos(images);
     },
-    [creator, saving, handleAddPhotos, handleAddVideos, handleUploadArtwork],
+    [creator, saving, hasTarget, handleAddPhotos, handleAddVideos, handleUploadArtwork],
   );
 
   const handleExperience = useCallback(async (ready: PreparedGalleryExperience) => {
@@ -331,8 +357,11 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     controller.updateSettings(nextSettings); setSettings(nextSettings);
     clearHistory();
     editState.current = { settings: nextSettings, title: ready.poster.title, defaultMode: ready.poster.gallery?.defaultMode ?? 'camera' };
+    // Every saved layer plays together, whatever mix the creator chose.
     await controller.setVideoClips(ready.clips);
-    if (ready.poster.gallery?.mode === 'photos') controller.setPhotoFrames(ready.photos);
+    controller.setPhotoFrames(ready.photos);
+    const texts = ready.texts.map((t, i) => ({ ...t, id: `text-${ready.poster.id}-${i}` }));
+    controller.setTexts(texts);
     await controller.loadArtworkFromUrl(ready.image);
     await controller.warmUp();
     for (const clip of videoClipsRef.current) URL.revokeObjectURL(clip.url);
@@ -340,6 +369,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     videoClipsRef.current = ready.clips; photoFramesRef.current = ready.photos;
     experienceRef.current?.release(); experienceRef.current = ready;
     setVideoClips(ready.clips); setPhotoFrames(ready.photos);
+    textLayersRef.current = texts; setTextLayers(texts);
     setTitle(ready.poster.title);
     setHasTarget(true);
     setDefaultMode(ready.poster.gallery?.defaultMode ?? 'camera');
@@ -361,15 +391,15 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     if (!controller || saving) return;
     setSaving(true); setSaveMessage('Checking and saving media…');
     try {
-      const mediaMode = controller.getMediaMode();
-      if (mediaMode === 'demo') throw new Error('Add video clips or photo layers before finalizing. The demo reel is preview-only.');
+      if (controller.getMediaMode() === 'demo') throw new Error('Add at least one layer first: a video, a picture or some text. The preview reel is preview-only.');
       if (!hasTarget) throw new Error('Upload your target image first. This is the picture viewers will scan.');
       await controller.warmUp();
       const draft = await finalizeGallery({
         id: savedId, title, artwork: targetSource.current?.blob ?? await controller.exportArtwork(),
         aspect: targetSource.current?.aspect, settings: { ...settings },
-        defaultMode, mode: mediaMode,
+        defaultMode,
         clips: [...videoClipsRef.current], photos: [...photoFramesRef.current],
+        texts: textLayersRef.current.map(({ text, style, color }) => ({ text, style, color })),
       }, (p) => setSaveMessage(`Preparing scan picture… ${Math.round(p)}%`));
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
       setProjectSelection(draft.id);
@@ -439,13 +469,13 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     >
       <video ref={view.videoRef} className="lpv-live-camera" hidden={view.mode !== 'camera'} muted playsInline aria-label="Live surroundings" />
       <div ref={hostRef} className="lpv-canvas-host" style={!opened || (creator && !hasTarget) ? { visibility: 'hidden' } : undefined} />
-      {creator && !hasTarget && <div className="lpv-empty-stage"><span>ARX / CREATOR</span><h1>Start with your target image</h1><p>Upload the picture people will scan, then add the video it reveals.</p><p>Camera uses live surroundings. Hand uses the custom 3D room.</p></div>}
-      {!scanning && opened && <GalleryModeSwitch mode={view.mode} busy={view.busy} notice={view.notice}
+      {creator && !hasTarget && <div className="lpv-empty-stage"><span>ARX / CREATOR</span><h1>Start with your picture</h1><p>Upload the picture people will scan. Then add any mix of videos, pictures and text that fly out of it.</p><p>Camera shows your real surroundings. Hand shows a 3D gallery room.</p></div>}
+      {!scanning && opened && <GalleryModeSwitch mode={view.mode} busy={view.busy} notice={settings.display === 'object' ? view.notice.replace('simulated room', 'just the object, no room') : view.notice}
         onChange={(mode) => { setPreviewRevision((p) => p + 1); void view.choose(mode); }} />}
 
       {draggingFile && (
         <div className="lpv-drop-overlay">
-          Drop 1 image for painting, multiple images for depth layers, or a video
+          Drop pictures or videos. The first picture becomes your scan picture if you have none yet.
         </div>
       )}
 
@@ -486,30 +516,24 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
           controllerRef.current?.focusWallMessage();
         }}
         settings={settings}
-        hud={hud}
+        hasTarget={hasTarget}
         photoFrames={photoFrames}
         videoClips={videoClips}
+        textLayers={textLayers}
         onChangeSettings={handleChangeSettings}
         onUploadArtwork={handleUploadArtwork}
         onAddVideos={handleAddVideos}
         onRemoveVideo={handleRemoveVideo}
-        onClearVideos={handleClearVideos}
         onAddPhotos={handleAddPhotos}
         onRemovePhoto={handleRemovePhoto}
-        onClearPhotos={handleClearPhotos}
-        onSelectMediaMode={(mode) => {
-          if (mode === hud.mediaMode) return;
-          setHasChanges(true);
-          if (mode === 'photos') controllerRef.current?.setPhotoFrames(photoFramesRef.current);
-          else void controllerRef.current?.setVideoClips(videoClipsRef.current).catch((error: unknown) => {
-            showToast(error instanceof Error ? error.message : 'Could not preview videos.');
-          });
-        }}
+        onAddText={handleAddText}
+        onRemoveText={handleRemoveText}
+        onClearLayers={handleClearLayers}
       >
         <section className="lpv-sec lpv-finalize" aria-label="Finalize experience">
-          <h4>3 · Save & projects</h4>
+          <h4><span className="lpv-step-no">4</span> Save</h4>
           <button type="button" className="lpv-btn-wide" disabled={saving} onClick={() => {
-            if ((!hasTarget && !videoClips.length && !photoFrames.length) || window.confirm('Start a new project? Unfinalized changes will be lost. Saved projects stay in this browser.')) onNew?.();
+            if ((!hasTarget && !videoClips.length && !photoFrames.length && !textLayers.length) || window.confirm('Start a new project? Unfinalized changes will be lost. Saved projects stay in this browser.')) onNew?.();
           }}>New project</button>
           <label>Title<input aria-label="Experience title" value={title} maxLength={120} disabled={saving}
             onChange={(event) => {

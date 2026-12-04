@@ -1,3 +1,4 @@
+import { studioVideo } from '../../content/schema';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -13,7 +14,7 @@ function structureKey(p: Poster) {
   return JSON.stringify({
     image: p.image,
     aspect: p.aspect,
-    video: p.video,
+    video: studioVideo(p),
     depth: p.depth ?? null,
     layers: p.layers.map((l) => [l.id, l.kind, l.src, l.alphaPacked]),
     recipe: p.recipe ?? null,
@@ -156,8 +157,8 @@ export function Preview(props: PreviewProps) {
       framedImage: null as string | null,
       resetPosterView: () => {
         const p = propsRef.current.poster;
-        const flow = p && !p.video.rect && p.video.entrance?.style !== 'none';
-        const padding = flow ? (p.video.entrance?.flow?.size ?? 1) * 0.9 : 0.2;
+        const flow = p && !studioVideo(p).rect && studioVideo(p).entrance?.style !== 'none';
+        const padding = flow ? (studioVideo(p).entrance?.flow?.size ?? 1) * 0.9 : 0.2;
         const height = (p?.aspect ?? 1.5) + padding;
         const width = 1 + padding;
         const distance = Math.max(height, width / Math.max(0.1, camera.aspect)) / (2 * Math.tan(camera.fov * Math.PI / 360));
@@ -517,7 +518,7 @@ export function Preview(props: PreviewProps) {
     );
     w.scene.add(frame);
     w.frame = frame;
-    const content = new PosterContent(poster, w.video, PARTICLE_BUDGET[perfTier()]);
+    const content = new PosterContent({ ...poster, video: studioVideo(poster) }, w.video, PARTICLE_BUDGET[perfTier()]);
     content.claimVideo();
     w.scene.add(content.group);
     w.content = content;

@@ -2,7 +2,7 @@ import type { Entrance, Poster } from '../content/schema';
 
 /** Old posters gain the ink entrance; card windows stay plain unless explicitly changed. */
 export function entranceFor(poster: Pick<Poster, 'video'>): Entrance {
-  return poster.video.entrance ?? { style: poster.video.rect ? 'none' : 'ink', duration: 1.8, lift: 0.06 };
+  return poster.video?.entrance ?? { style: poster.video?.rect ? 'none' : 'ink', duration: 1.8, lift: 0.06 };
 }
 
 const smooth = (x: number) => {

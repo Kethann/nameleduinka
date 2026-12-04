@@ -69,7 +69,7 @@ try {
     await page.setViewport({ ...size, hasTouch: true, isMobile: true });
     await page.waitForFunction(() => document.querySelector('canvas')?.getBoundingClientRect().width > 0);
     await checkLayout();
-    for (const label of ['Target', 'Media', 'Save', 'Effects']) await jump(label);
+    for (const label of ['Picture', 'Layers', 'Look', 'Save']) await jump(label);
     await page.$eval('.lpv-director-body', (el) => { el.scrollTop = 0; });
     if (size.width === 320 || size.width === 568 || size.width === 1440) await page.screenshot({ path: `.e2e/creator-layout-${size.width}.png` });
   }
@@ -78,9 +78,9 @@ try {
   assert(await page.$eval('input[aria-label="Floating media size"]', (el) => el.getClientRects().length > 0));
   await page.$eval('.lpv-advanced summary', (el) => el.click());
   await page.setViewport({ width: 320, height: 568, hasTouch: true, isMobile: true });
-  await jump('Target');
+  await jump('Picture');
   await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Upload target image');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Upload picture');
   await (await page.$('input[aria-label="Upload artwork"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));
   await page.waitForSelector('.lpv-empty-stage', { hidden: true });
   // A long filename must remain readable without widening the controls.
@@ -91,7 +91,7 @@ try {
     const input = document.querySelector('input[aria-label="Upload photo layers"]');
     input.files = transfer.files; input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForSelector('.lpv-thumb');
+  await page.waitForSelector('.lpv-layer-row img');
   await checkLayout();
   await page.click('.lpv-director-toggle');
   await page.waitForSelector('.lpv-director.collapsed');

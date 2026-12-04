@@ -1,6 +1,6 @@
 import { draftProblems, draftsToManifest, getDraft, listDrafts, saveDraft, type Draft } from './drafts';
 import { prepareGalleryExperience } from './prepareGalleryExperience';
-import type { GallerySettings, GalleryViewMode } from './gallerySettings';
+import type { GallerySettings, GalleryText, GalleryViewMode } from './gallerySettings';
 import { posterSchema } from './schema';
 import { compileTarget } from './targets';
 
@@ -12,15 +12,16 @@ export interface GallerySnapshot {
   aspect?: number;
   settings: GallerySettings;
   defaultMode: GalleryViewMode;
-  mode: 'video' | 'photos';
   clips: Media[];
   photos: Media[];
+  texts: GalleryText[];
 }
 
 /** Compile and save an independent, scanner-ready experience; never partially save. */
 export async function finalizeGallery(snapshot: GallerySnapshot, progress: (percent: number) => void): Promise<Draft> {
-  if (!snapshot.clips.length) throw new Error('Add at least one video before finalizing.');
-  if (snapshot.mode === 'photos' && !snapshot.photos.length) throw new Error('Add a photo layer or select video playback.');
+  if (!snapshot.clips.length && !snapshot.photos.length && !snapshot.texts.length) {
+    throw new Error('Add at least one layer before finalizing: a video, a picture or some text.');
+  }
   const existing = snapshot.id ? await getDraft(snapshot.id) : undefined;
   if (snapshot.id && !existing?.poster.gallery) throw new Error('The saved gallery is missing. Save a new experience instead.');
   if (!existing && (await listDrafts()).length >= 5) throw new Error('Five drafts are already saved. Remove one in Creator first.');
@@ -53,8 +54,9 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   const photos = await copy(snapshot.photos, 'photo');
   const poster = posterSchema.parse({
     id, title: snapshot.title.trim(), image: imagePath, aspect: snapshot.aspect ?? 1.25,
-    video: { src: clips[0]!.src },
-    gallery: { settings: snapshot.settings, defaultMode: snapshot.defaultMode, mode: snapshot.mode, clips, photos },
+    // The first clip doubles as the legacy AR video; picture/text-only galleries have none.
+    video: clips[0] ? { src: clips[0].src } : undefined,
+    gallery: { settings: snapshot.settings, defaultMode: snapshot.defaultMode, mode: 'mixed', clips, photos, texts: snapshot.texts },
   });
   const { data } = await compileTarget(snapshot.artwork, progress);
   const draft: Draft = { id, poster, files, target: data, updatedAt: Date.now() };

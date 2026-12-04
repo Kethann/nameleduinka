@@ -23,7 +23,7 @@ describe('gallery experience readiness', () => {
   it('requires additional finalized gallery media, not just a playable first video', async () => {
     const gallery = posterSchema.parse({ ...poster, gallery: {
       settings: DEFAULT_VFX_SETTINGS, defaultMode: 'hand', mode: 'video',
-      clips: [{ src: poster.video.src, name: 'Main' }, { src: 'missing.webm', name: 'Second clip' }], photos: [],
+      clips: [{ src: poster.video!.src, name: 'Main' }, { src: 'missing.webm', name: 'Second clip' }], photos: [],
     } });
     vi.mocked(fetch).mockResolvedValueOnce({ ok: true, blob: async () => new Blob(['picture']) } as Response)
       .mockResolvedValueOnce({ ok: true, blob: async () => new Blob(['video']) } as Response)
@@ -42,7 +42,7 @@ describe('gallery experience readiness', () => {
     await Promise.resolve(); expect(ready).toBe(false);
     video.dispatchEvent(new Event('canplay'));
     const result = await preparing;
-    expect(result.video).toBe('blob:movie'); expect(ready).toBe(true);
+    expect(result.clips[0]!.url).toBe('blob:movie'); expect(ready).toBe(true);
     result.release(); result.release();
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
     expect(video.removeAttribute).toHaveBeenCalledWith('src');
@@ -62,6 +62,18 @@ describe('gallery experience readiness', () => {
     await vi.waitFor(() => expect(video.load).toHaveBeenCalled());
     abort.abort(); await failure;
     expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  });
+  it('prepares a pictures-and-text gallery without any video', async () => {
+    const stills = posterSchema.parse({ id: 'stills', title: 'Stills', image: 'picture.png', aspect: 1, gallery: {
+      settings: DEFAULT_VFX_SETTINGS, defaultMode: 'hand', photos: [{ src: 'photo.jpg', name: 'Photo' }],
+      texts: [{ text: 'Happy birthday' }],
+    } });
+    expect(stills.video).toBeUndefined();
+    const result = await prepareGalleryExperience(stills, new AbortController().signal);
+    expect(video.load).not.toHaveBeenCalled();
+    expect(result.clips).toEqual([]); expect(result.photos).toHaveLength(1);
+    expect(result.texts).toEqual([{ text: 'Happy birthday', style: 'title', color: '#ffffff' }]);
+    result.release();
   });
   it('rejects missing media and releases the already downloaded picture', async () => {
     vi.mocked(fetch).mockResolvedValueOnce({ ok: true, blob: async () => new Blob(['picture']) } as Response)

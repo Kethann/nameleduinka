@@ -100,7 +100,8 @@ export async function saveRoomLayout(
 }
 
 export function referencedPaths(p: Poster): Set<string> {
-  const s = new Set<string>([p.image, p.video.src]);
+  const s = new Set<string>([p.image]);
+  if (p.video) s.add(p.video.src);
   if (p.depth) s.add(p.depth.src);
   for (const l of p.layers) s.add(l.src);
   for (const it of p.room.items) s.add(it.src);
@@ -114,7 +115,7 @@ export function draftProblems(d: Draft): string[] {
   const parsed = parsePoster(d.poster);
   if (!parsed.ok) errors.push(...parsed.errors);
   if (!d.files[d.poster.image]) errors.push('Upload the poster image.');
-  if (!d.files[d.poster.video.src]) errors.push('Upload the main video.');
+  if (d.poster.video ? !d.files[d.poster.video.src] : !d.poster.gallery) errors.push('Upload the main video.');
   if (!d.target) errors.push('The tracking data has not been built yet.');
   if (d.poster.depth && !d.files[d.poster.depth.src]) errors.push('The depth map is missing; measure depth again or remove 3D.');
   for (const l of d.poster.layers) if (!d.files[l.src]) errors.push(`Layer "${l.id}" is missing its file.`);
@@ -155,7 +156,7 @@ export function draftsToManifest(drafts: Draft[]): { manifest: Manifest; targets
         clips: p.gallery.clips.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
         photos: p.gallery.photos.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
       } : undefined,
-      video: { ...p.video, src: blobUrl(d, p.video.src) },
+      video: p.video ? { ...p.video, src: blobUrl(d, p.video.src) } : undefined,
       depth: p.depth && d.files[p.depth.src] ? { ...p.depth, src: blobUrl(d, p.depth.src) } : undefined,
       layers: p.layers.map((l) => ({ ...l, src: blobUrl(d, l.src) })),
       room: { items: p.room.items.map((it) => ({ ...it, src: blobUrl(d, it.src) })) },

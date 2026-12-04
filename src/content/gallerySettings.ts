@@ -11,9 +11,14 @@ export const DEFAULT_MEDIA_PLACEMENT: MediaPlacement = mediaPlacementSchema.pars
 /** Shared, serializable creator/viewer contract. No DOM or renderer state. */
 export const gallerySettingsSchema = z.object({
   targetVideo: z.boolean().default(false),
+  /** picture: framed in the gallery room. object: a real object, no frame and no room (Camera, or Hand on a plain backdrop). */
+  display: z.enum(['picture', 'object']).default('picture'),
   artworkPlacement: mediaPlacementSchema.default(DEFAULT_MEDIA_PLACEMENT),
   videoPlacements: z.array(mediaPlacementSchema).max(4).default([]),
   photoPlacements: z.array(mediaPlacementSchema).max(12).default([]),
+  textPlacements: z.array(mediaPlacementSchema).max(8).default([]),
+  /** Play order of the flying layers, set by dragging in Creator. Missing layers follow in the default order. */
+  layerOrder: z.array(z.string().regex(/^(video|photo|text):\d{1,2}$/)).max(24).default([]),
   smokeEnabled: z.boolean().default(true),
   smokeX: range(-3, 3).default(0), smokeY: range(-2, 2).default(0), smokeZ: range(-2, 2).default(0),
   wallMessage: z.string().max(180),
@@ -34,4 +39,14 @@ export const gallerySettingsSchema = z.object({
   cinematicCamera: z.boolean(), inspectLayers: z.boolean(),
 });
 export type GallerySettings = z.infer<typeof gallerySettingsSchema>;
+
+/** A text layer that flies through the depth queue like a video or picture. */
+export const TEXT_LAYER_LIMIT = 8;
+export const TEXT_LAYER_LENGTH = 120;
+export const galleryTextSchema = z.object({
+  text: z.string().trim().min(1).max(TEXT_LAYER_LENGTH),
+  style: z.enum(['title', 'typewriter']).default('title'),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#ffffff'),
+});
+export type GalleryText = z.infer<typeof galleryTextSchema>;
 export type GalleryViewMode = 'camera' | 'hand';

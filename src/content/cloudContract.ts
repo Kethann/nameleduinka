@@ -12,7 +12,7 @@ export interface CloudProject {
 }
 
 export function posterPaths(p: Poster): string[] {
-  return [...new Set([p.image, p.video.src, ...(p.depth ? [p.depth.src] : []),
+  return [...new Set([p.image, ...(p.video ? [p.video.src] : []), ...(p.depth ? [p.depth.src] : []),
     ...p.layers.map((l) => l.src), ...p.room.items.map((l) => l.src),
     ...(p.gallery?.clips ?? []).map((l) => l.src), ...(p.gallery?.photos ?? []).map((l) => l.src)])];
 }

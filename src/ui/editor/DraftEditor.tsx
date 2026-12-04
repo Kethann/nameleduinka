@@ -11,7 +11,7 @@ import {
   totalBytes,
   type Check as CheckResult,
 } from '../../content/mediaChecks';
-import { NO_MOTION, type Layer, type Poster, type RoomItem } from '../../content/schema';
+import { NO_MOTION, type Layer, type Poster, type RoomItem, studioVideo } from '../../content/schema';
 import { compileTarget, detailReport, loadImage, type DetailReport } from '../../content/targets';
 import { EFFECT_TYPES, parseRecipe, PLANNED_EFFECT_TYPES, SAMPLE_RECIPE, type Effect, type EffectType } from '../../effects/recipe';
 import { EFFECT_TEMPLATES, newEffect } from '../../effects/templates';
@@ -67,7 +67,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
   const [selectedItem, setSelectedItem] = useState<string | null>(null);
   const [drawingFor, setDrawingFor] = useState<string | null>(null);
   const [videoDuration, setVideoDuration] = useState(0);
-  const videoFile = draft.files[draft.poster.video.src];
+  const videoFile = draft.files[studioVideo(draft.poster).src];
   useEffect(() => {
     if (!videoFile) {
       setVideoDuration(0);
@@ -88,7 +88,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
     const d = draft;
     if (d.poster.unlisted) return 'gift';
     if (!d.files[d.poster.image] || !d.target) return 'picture';
-    if (!d.files[d.poster.video.src]) return 'video';
+    if (!d.files[studioVideo(d.poster).src]) return 'video';
     if (isPhotoDemo(d)) return 'video';
     return 'layers';
   });
@@ -141,12 +141,12 @@ export function DraftEditor({ draft, onChange, onDelete }: {
 
   const previewPoster: Poster | null = useMemo(() => {
     const img = urls[p.image];
-    const vid = urls[p.video.src];
+    const vid = urls[studioVideo(p).src];
     if (!img || !vid) return null;
     return {
       ...p,
       image: img,
-      video: { ...p.video, src: vid },
+      video: { ...studioVideo(p), src: vid },
       layers: p.layers.filter((l) => urls[l.src]).map((l) => ({ ...l, src: urls[l.src]! })),
       room: { items: [] },
     };
@@ -228,7 +228,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
       const hasImage = !!latest.current.files[latest.current.poster.image];
       // Gift cards are made from the video, so its shape is always right; gifts may run longer.
       const check = await checkMainVideo(file, hasImage && !isGift ? latest.current.poster.aspect : null, isGift ? GIFT_LIMITS : LIMITS);
-      if (!fitsBudget(file.size, latest.current.poster.video.src)) {
+      if (!fitsBudget(file.size, studioVideo(latest.current.poster).src)) {
         check.errors.push(`This poster would exceed its ${mb(LIMITS.posterTotalBytes)} media limit.`);
       }
       setVideoMsg(check);
@@ -242,13 +242,13 @@ export function DraftEditor({ draft, onChange, onDelete }: {
         update({
           files,
           target: null,
-          poster: { ...cur.poster, image: '', video: { ...cur.poster.video, src: path, rect: undefined } },
+          poster: { ...cur.poster, image: '', video: { ...studioVideo(cur.poster), src: path, rect: undefined } },
         });
         setVideoMsg({ ...check, warnings: [...check.warnings, 'Video changed: make the gift card again.'] });
       } else {
         update({
           files: { ...cur.files, [path]: file },
-          poster: { ...cur.poster, video: { ...cur.poster.video, src: path } },
+          poster: { ...cur.poster, video: { ...studioVideo(cur.poster), src: path } },
         });
       }
     } finally {
@@ -346,7 +346,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
   }
 
   async function analyse() {
-    const file = latest.current.files[latest.current.poster.video.src];
+    const file = latest.current.files[studioVideo(latest.current.poster).src];
     if (!file) return;
     setRecipeErrors([]);
     setRecipeInfo(null);
@@ -413,7 +413,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
   // ---- steps -------------------------------------------------------------------
 
   const hasPicture = !!draft.files[p.image] && !!draft.target;
-  const hasVideo = !!draft.files[p.video.src];
+  const hasVideo = !!draft.files[studioVideo(p).src];
   const base = p.unlisted ? 1 : 2; // step numbers before the shared extras
   const count = (n: number, one: string, many: string) => (n === 0 ? undefined : `${n} ${n === 1 ? one : many}`);
   const toggle = (id: StepId) => setOpenStep((cur) => (cur === id ? null : id));
@@ -498,8 +498,8 @@ export function DraftEditor({ draft, onChange, onDelete }: {
               cardUrl={urls[p.image]}
               videoPicker={
                 <>
-                  <FilePick label={busyVideo ? 'Checking…' : draft.files[p.video.src] ? 'Replace video' : 'Upload video'} accept="video/mp4" onFile={onMainVideo} disabled={busyVideo} />
-                  <Check label="Loop the video" checked={p.video.loop} onChange={(v) => updatePoster({ video: { ...p.video, loop: v } })} />
+                  <FilePick label={busyVideo ? 'Checking…' : draft.files[studioVideo(p).src] ? 'Replace video' : 'Upload video'} accept="video/mp4" onFile={onMainVideo} disabled={busyVideo} />
+                  <Check label="Loop the video" checked={studioVideo(p).loop} onChange={(v) => updatePoster({ video: { ...studioVideo(p), loop: v } })} />
                   <Messages {...videoMsg} />
                 </>
               }
@@ -599,12 +599,12 @@ export function DraftEditor({ draft, onChange, onDelete }: {
               <p className="hint">
                 MP4 · {LIMITS.videoMinSeconds}–{LIMITS.videoMaxSeconds} seconds · up to {mb(LIMITS.videoMaxBytes)}.
               </p>
-              <FilePick label={busyVideo ? 'Checking…' : draft.files[p.video.src] ? 'Replace video' : 'Upload video'} accept="video/mp4" onFile={onMainVideo} disabled={busyVideo} />
-              <Check label="Loop the video" checked={p.video.loop} onChange={(v) => updatePoster({ video: { ...p.video, loop: v } })} />
+              <FilePick label={busyVideo ? 'Checking…' : draft.files[studioVideo(p).src] ? 'Replace video' : 'Upload video'} accept="video/mp4" onFile={onMainVideo} disabled={busyVideo} />
+              <Check label="Loop the video" checked={studioVideo(p).loop} onChange={(v) => updatePoster({ video: { ...studioVideo(p), loop: v } })} />
               <div className="field">
                 <label htmlFor="video-entrance">Video reveal</label>
                 <select id="video-entrance" value={entranceFor(p).style} onChange={(e) => updatePoster({
-                  video: { ...p.video, entrance: { ...entranceFor(p), style: e.target.value as 'ink' | 'brush' | 'none' } },
+                  video: { ...studioVideo(p), entrance: { ...entranceFor(p), style: e.target.value as 'ink' | 'brush' | 'none' } },
                 })}>
                   <option value="ink">Flowing ink</option>
                   <option value="brush">Brush strokes</option>
@@ -617,7 +617,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
                   <div className="field">
                     <label htmlFor="ink-flow">Ink flow</label>
                     <select id="ink-flow" value={entranceFor(p).flow?.mode ?? (entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed')}
-                      onChange={(e) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
+                      onChange={(e) => updatePoster({ video: { ...studioVideo(p), entrance: { ...entranceFor(p),
                         flow: { ...entranceFor(p).flow, size: entranceFor(p).flow?.size ?? 1, mode: e.target.value as InkFlowMode } } } })}>
                       <option value="mixed">Smoke & splashes</option>
                       <option value="pour">Liquid sheets</option>
@@ -628,7 +628,7 @@ export function DraftEditor({ draft, onChange, onDelete }: {
                   <div className="field">
                     <label htmlFor="ink-finish">Paint finish</label>
                     <select id="ink-finish" value={entranceFor(p).flow?.finish ?? 'wet'}
-                      onChange={(e) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
+                      onChange={(e) => updatePoster({ video: { ...studioVideo(p), entrance: { ...entranceFor(p),
                         flow: { mode: entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed', size: 1,
                           ...entranceFor(p).flow, finish: e.target.value as 'wet' | 'satin' | 'matte' } } } })}>
                       <option value="wet">Wet gloss</option>
@@ -637,13 +637,13 @@ export function DraftEditor({ draft, onChange, onDelete }: {
                     </select>
                   </div>
                   <Slider label="Flow size" value={entranceFor(p).flow?.size ?? 1} min={0.4} max={1.6} step={0.1}
-                    onChange={(size) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p),
+                    onChange={(size) => updatePoster({ video: { ...studioVideo(p), entrance: { ...entranceFor(p),
                       flow: { ...entranceFor(p).flow, mode: entranceFor(p).flow?.mode ?? (entranceFor(p).style === 'brush' ? 'ribbon' : 'mixed'), size } } } })} />
                   <p className="hint">Picture colours lift into liquid splashes, soft smoke and fine spray, then settle as the video opens.</p>
                   <Slider label="Reveal time" value={entranceFor(p).duration} min={0.6} max={4} step={0.1} unit="s"
-                    onChange={(duration) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p), duration } } })} />
+                    onChange={(duration) => updatePoster({ video: { ...studioVideo(p), entrance: { ...entranceFor(p), duration } } })} />
                   <Slider label="Forward lift" value={entranceFor(p).lift} min={0} max={0.2} step={0.01}
-                    onChange={(lift) => updatePoster({ video: { ...p.video, entrance: { ...entranceFor(p), lift } } })} />
+                    onChange={(lift) => updatePoster({ video: { ...studioVideo(p), entrance: { ...entranceFor(p), lift } } })} />
                   <p className="hint">For subject depth, use Picture → Make it 3D, then add cut-out layers.</p>
                 </>
               )}
@@ -739,9 +739,9 @@ export function DraftEditor({ draft, onChange, onDelete }: {
           </div>
           <button
             className="primary"
-            disabled={!draft.files[p.video.src] || analysing !== null}
+            disabled={!draft.files[studioVideo(p).src] || analysing !== null}
             onClick={() => void analyse()}
-            title={draft.files[p.video.src] ? undefined : 'Add the video first'}
+            title={draft.files[studioVideo(p).src] ? undefined : 'Add the video first'}
           >
             ✨ Add effects automatically
           </button>
