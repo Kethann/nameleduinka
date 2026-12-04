@@ -21,7 +21,9 @@ import {
   drawProceduralArtwork,
   type AnalyzedArtwork,
 } from './artworkAnalyzer';
-import { MediaDepthQueue } from './mediaQueue';
+import { MediaDepthQueue, type LayerFrame } from './mediaQueue';
+import { RoomParticles } from './roomParticles';
+import { AmbientSound } from './ambientSound';
 import { deviceQuaternion, screenAngle } from '../../../room/orientation';
 import { cameraNearLimit, levelMap, OneEuroVec3, poseMap, tiltDegrees } from './sensorFusion';
 import { WallMessage } from './wallMessage';
@@ -294,7 +296,7 @@ export function createGalleryVfx(
   controls.rotateSpeed = 0.7;
   controls.zoomSpeed = 0.8;
   controls.dampingFactor = 0.06;
-  controls.minDistance = 1.6;
+  controls.minDistance = 0.8; // close enough to step right up to a layer
   controls.maxDistance = 7.4;
   controls.maxPolarAngle = Math.PI * 0.56;
   controls.minPolarAngle = Math.PI * 0.22;
@@ -871,6 +873,48 @@ export function createGalleryVfx(
   mediaQueue.setUnmuteVideo(settings.unmuteVideo);
   scene.add(mediaQueue.group, mediaQueue.overlay);
 
+  // Room particles: drift around the room in real depth, gather on the layers, settle into the picture.
+  const roomParticles = new RoomParticles(LOW_TIER ? 900 : 2600);
+  scene.add(roomParticles.points);
+  const particleFrames: LayerFrame[] = [];
+  const particlePalette = Array.from({ length: 6 }, () => new THREE.Color());
+  const particleBoxMin = new THREE.Vector3();
+  const particleBoxMax = new THREE.Vector3();
+  const drawSize = new THREE.Vector2();
+  const glPoint = (renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE) as Float32Array | null)?.[1] ?? 64;
+  let particleClock = 0;
+  const sound = new AmbientSound();
+  sound.setEnabled(settings.effectSound ?? true);
+  let flightsHeard = -1;
+  // Real depth of the picture from the free on-device depth model (Depth Anything V2 Small, cached by
+  // the browser after one download; the picture never leaves the device). Phones on the low tier keep
+  // the brightness guess, so they stay smooth.
+  let depthGeneration = 0;
+  let disposed = false;
+  const refreshDepth = (real: boolean) => {
+    const generation = ++depthGeneration;
+    const old = roomParticles.depthTexture;
+    roomParticles.setDepth(null);
+    old?.dispose();
+    const net = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    // Data saver or a slow network: keep the brightness guess rather than download the model.
+    if (!real || LOW_TIER || net?.saveData || /(^|-)2g|3g/.test(net?.effectiveType ?? '')) return;
+    // Wait a moment, so the model never competes with the first seconds of tracking and play.
+    window.setTimeout(() => { if (generation === depthGeneration && !disposed) artCanvas.toBlob((blob) => {
+      if (!blob || generation !== depthGeneration) return;
+      void import('../../../analysis/depth').then(({ estimateDepth }) => estimateDepth(blob)).then((depth) => {
+        if (generation !== depthGeneration || disposed) return;
+        const data = new Uint8Array(depth.width * depth.height * 4);
+        for (let i = 0; i < depth.values.length; i++) { const v = Math.round(depth.values[i]! * 255); data[i * 4] = v; data[i * 4 + 1] = v; data[i * 4 + 2] = v; data[i * 4 + 3] = 255; }
+        const tex = new THREE.DataTexture(data, depth.width, depth.height, THREE.RGBAFormat);
+        tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        roomParticles.setDepth(tex);
+        container.dataset.pictureDepth = 'model';
+      }).catch(() => { container.dataset.pictureDepth = 'brightness'; });
+    }, 'image/jpeg', 0.9); }, 1500);
+  };
+
   // Timeline & State
   let progress = 0.0;
   let playing = true;
@@ -992,6 +1036,7 @@ export function createGalleryVfx(
   const onVisibilityChange = () => {
     lastTime = performance.now();
     mediaQueue.setSuspended(document.hidden);
+    sound.suspend(document.hidden);
   };
   document.addEventListener('visibilitychange', onVisibilityChange);
   onVisibilityChange();
@@ -1119,7 +1164,8 @@ export function createGalleryVfx(
     // Camera view shows the real picture in its real surroundings: no 3D frame or mat drawn over them.
     frameGroup.visible = !asObject && viewMode === 'hand';
     if (asObject !== objectShown) applyRoomVisibility();
-    smokeInst.visible = settings.smokeEnabled;
+    // Camera view: no room smoke floating on the real walls; the layers' own edges and particles carry it.
+    smokeInst.visible = settings.smokeEnabled && viewMode === 'hand';
     smokeInst.position.set(settings.smokeX, settings.smokeY, settings.smokeZ);
     const spreadVec = new THREE.Vector4(
       (1 - layerPresence[0]) * settings.roomSpread,
@@ -1166,8 +1212,44 @@ export function createGalleryVfx(
 
     // Update Marvel-Intro Video/Photo Depth Queue
     // In Camera view layers keep a comfortable gap in front of the real phone (scaled to how far it is), never in the lens.
-    mediaQueue.setNearLimit(viewMode === 'camera' ? cameraNearLimit(camera.position.z - artworkGroup.position.z) : Infinity);
+    mediaQueue.setNearLimit(viewMode === 'camera' ? cameraNearLimit(camera.position.z - artworkGroup.position.z, settings.frameDepth - 1.5) : Infinity);
     mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing);
+
+    // Room particles: keep drifting (slowly while paused), so looking around always shows depth.
+    particleClock += dt * (playing && !holding ? 1 : 0.2);
+    if (viewMode === 'hand') {
+      particleBoxMin.set(-ROOM.width * 0.49, ROOM.floorY + 0.05, ROOM.backZ + 0.05);
+      particleBoxMax.set(ROOM.width * 0.49, ROOM.ceilingY - 0.05, ROOM.backZ + ROOM.depth - 0.1);
+    } else {
+      // Around the real picture and out towards the phone, so the air between them is full.
+      const a = artworkGroup.position;
+      particleBoxMin.set(a.x - 3.4, a.y - 2.4, a.z - 0.4);
+      particleBoxMax.set(a.x + 3.4, a.y + 2.8, a.z + Math.max(3.2, camera.position.distanceTo(a) + 1.2));
+    }
+    roomParticles.setBox(particleBoxMin, particleBoxMax);
+    const heroNow = mediaQueue.getHeroTint();
+    particlePalette.forEach((c, i) => {
+      const sw = analyzed.palette[i % Math.max(1, analyzed.palette.length)];
+      if (sw) c.setRGB(sw.r / 255, sw.g / 255, sw.b / 255, THREE.SRGBColorSpace); else c.setRGB(1, 0.78, 0.45);
+      // Half the free particles lean towards the layer playing now; the rest keep the picture's own colours.
+      c.lerp(heroNow.color, heroNow.strength * (i % 2 ? 0.75 : 0.3));
+    });
+    roomParticles.setPalette(particlePalette);
+    canvasMesh.updateWorldMatrix(true, false);
+    roomParticles.setArt(canvasShaderMat.uniforms.uTargetVideo!.value as THREE.Texture | null, canvasMesh.matrixWorld, CANVAS_W, CANVAS_H,
+      canvasShaderMat.uniforms.uArtRect!.value as THREE.Vector4);
+    renderer.getDrawingBufferSize(drawSize);
+    // Final formation: while the layers bow out, the particles build the picture, then it shows through them.
+    const formation = THREE.MathUtils.smoothstep(progress, 0.5, 0.8) * (1 - THREE.MathUtils.smoothstep(progress, 0.93, 1.0));
+    roomParticles.setFormation(formation);
+    // Sound swells with the layers and the formation, rests when paused or held.
+    sound.setLevel(playing && !holding ? Math.max(queueVis, formation * 0.8) : 0, settings.unmuteVideo && mediaQueue.getMode() === 'media');
+    const flights = mediaQueue.flightsStarted;
+    if (flightsHeard >= 0 && flights > flightsHeard && queueVis > 0.3 && playing) sound.whoosh(Math.min(1, queueVis));
+    flightsHeard = flights;
+    const particleAmount = (settings.roomParticles ?? 0.7) * Math.max(viewMode === 'hand' ? 0.45 + 0.55 * queueVis : queueVis, formation)
+      * (artworkGroup.visible || viewMode === 'hand' ? 1 : 0);
+    roomParticles.update(dt, particleClock, particleAmount, mediaQueue.layerFrames(particleFrames), drawSize.y, Math.min(glPoint, drawSize.y * 0.3));
 
     // Camera presets & Cinematic Auto-Camera
     if (camTargetPos && camTargetLook) {
@@ -1348,6 +1430,7 @@ export function createGalleryVfx(
         drawProceduralArtwork(artCanvas, next.artworkPreset);
         canvasShaderMat.uniforms.uArtRect!.value.set(0, 0, 1, 1);
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+        refreshDepth(false);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
       }
@@ -1358,6 +1441,7 @@ export function createGalleryVfx(
         syncLayerColors();
       }
       if (next.spiritEchoes !== undefined) mediaQueue.setSpiritEchoes(settings.spiritEchoes);
+      if (next.effectSound !== undefined) sound.setEnabled(next.effectSound);
       if (next.smokeBlend !== undefined || next.smokeEnabled !== undefined) {
         mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
       }
@@ -1397,6 +1481,7 @@ export function createGalleryVfx(
       });
       canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
       analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+      refreshDepth(true);
       mediaQueue.setPalette(analyzed.palette);
       syncLayerColors();
       progress = 0.0;
@@ -1415,6 +1500,7 @@ export function createGalleryVfx(
         });
         canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+        refreshDepth(true);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
         progress = 0.0;
@@ -1502,6 +1588,7 @@ export function createGalleryVfx(
     },
 
     dispose() {
+      disposed = true;
       cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('deviceorientation', onOrientation);
@@ -1511,6 +1598,8 @@ export function createGalleryVfx(
       controls.dispose();
 
       mediaQueue.dispose();
+      roomParticles.dispose();
+      sound.dispose();
       wallMessage.dispose();
       window.clearTimeout(wheelTimer);
       renderer.domElement.removeEventListener('pointerdown', onDecorPointerDown, { capture: true });

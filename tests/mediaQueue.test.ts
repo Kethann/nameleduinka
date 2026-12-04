@@ -96,7 +96,7 @@ describe('mixed layers', () => {
     expect(kinds).toEqual(new Set(['video', 'picture']));
   });
   it('plays a pictures-only or text-only stack without any video', () => {
-    queue.setTexts([{ text: 'Hello there', style: 'title', color: '#ffffff' }]);
+    queue.setTexts([{ text: 'Hello there', style: 'title', color: '#ffffff', reveal: 'write' }]);
     queue.update(0.02, 1, 1);
     expect(queue.getMode()).toBe('media');
     expect(videos).toHaveLength(0);

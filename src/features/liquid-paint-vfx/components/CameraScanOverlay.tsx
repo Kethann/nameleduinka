@@ -1,10 +1,10 @@
 import { anySignal, timeoutSignal } from '../../../lib/signals';
 import { useEffect, useRef, useState } from 'react';
 import { ImageTracker } from '../../../ar/ImageTracker';
-import { matchPicture } from '../../../ar/matchPicture';
+import { matchPictureDetailed } from '../../../ar/matchPicture';
+import { MATCH_THRESHOLD, matchRatio, poseQuad, rgbaOf, savedSignature } from '../../../ar/scanVerify';
 import {
   captureAndPreprocessFrame,
-  cosineSimilarity,
   DEFAULT_ALIGNED_QUAD,
   detectFrameQuadFromRgba,
   extractCompactEmbedding,
@@ -59,6 +59,8 @@ function quadToBracketPaths(q: QuadCorners): string {
     corner(q.bl, q.tl, q.br),
   ].join(' ');
 }
+
+const WHOLE = { tl: { x: 0, y: 0 }, tr: { x: 1, y: 0 }, br: { x: 1, y: 1 }, bl: { x: 0, y: 1 } };
 
 const SCAN_STAGE_LABEL: Record<string, string> = {
   loading: 'Loading library', scanning: 'Looking', matching: 'Analysing', preparing: 'Preparing', ready: 'Ready', opening: 'Opening',
@@ -234,13 +236,6 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
     setMessage('Ready to experience.');
   };
 
-  /** Similarity of a scanned picture to the matched saved picture, if its reference is known. */
-  const scoreMatch = (embedding: Float32Array, index: number) => {
-    const id = library.current?.manifest.posters[index]?.id;
-    const ref = refEmbeddings.current.find((r) => r.id === id);
-    if (ref) setAccuracy(Math.max(0, Math.min(1, cosineSimilarity(embedding, ref.vector))));
-  };
-
   const camera = async () => {
     if (!library.current) return;
     const op = begin();
@@ -265,6 +260,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
       let lastProbe = 0;
       let latestQuad = DEFAULT_ALIGNED_QUAD;
       let accepted = false;
+      let checking = false;
+      let lastCheck = 0;
 
       const probeLoop = (now: number) => {
         if (!current(op) || accepted) return;
@@ -282,25 +279,39 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
       tracker.current = new ImageTracker(
         library.current.targets,
         (index, matrix) => {
-          if (accepted || !matrix || !current(op)) return;
-          accepted = true;
-          const snapped = projectMatrixToQuad(matrix) ?? latestQuad;
-          setQuad(snapped);
-          setLocked(true);
-
-          // Capture 224x224 perspective-cropped frame + inner particle buffer
-          try {
-            const { canvas224, rgba224, embedding } = captureAndPreprocessFrame(video, snapped);
-            setCroppedRgba(rgba224);
-            setPreview(canvas224.toDataURL('image/jpeg', 0.9));
-            scoreMatch(embedding, index);
-          } catch {
-            /* fallback to prepared poster image */
-          }
-
-          queueMicrotask(() => {
+          // The tracker only proposes a picture; it opens only when 80% of its parts really match.
+          if (accepted || checking || !matrix || !current(op)) return;
+          const now = performance.now();
+          if (now - lastCheck < 300) return;
+          const dims = tracker.current?.dimensions[index];
+          const proj = tracker.current?.projectionMatrix;
+          const poster = library.current?.manifest.posters[index];
+          const exact = dims && proj ? poseQuad(matrix, dims, proj) : null;
+          if (!exact || !poster) return;
+          checking = true; lastCheck = now;
+          const frame = rgbaOf(video, video.videoWidth, video.videoHeight);
+          void savedSignature(poster.image).then((saved) => {
+            checking = false;
+            if (accepted || !current(op)) return;
+            const ratio = matchRatio(saved, frame, exact);
+            setAccuracy(ratio);
+            if (ratio < MATCH_THRESHOLD) {
+              setMessage(`Checking the picture: ${Math.round(ratio * 100)}% matches. Hold it flat, well lit and fully in view.`);
+              return;
+            }
+            accepted = true;
+            const snapped = projectMatrixToQuad(matrix) ?? latestQuad;
+            setQuad(snapped);
+            setLocked(true);
+            try {
+              const { canvas224, rgba224 } = captureAndPreprocessFrame(video, exact);
+              setCroppedRgba(rgba224);
+              setPreview(canvas224.toDataURL('image/jpeg', 0.9));
+            } catch {
+              /* fallback to prepared poster image */
+            }
             void matched(index, op).catch((error) => fail(op, error));
-          });
+          }).catch(() => { checking = false; });
         },
         { warmupTolerance: 8, missTolerance: 4 },
       );
@@ -319,15 +330,17 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
     if (file.type.startsWith('image/')) { uploadUrl.current = URL.createObjectURL(file); setPreview(uploadUrl.current); }
     try {
       if (file.size > 24 * 1024 * 1024) throw new Error('Please choose a picture smaller than 24 MB.');
-      let index = await matchPicture(
+      const found = await matchPictureDetailed(
         file,
         library.current.targets,
         library.current.manifest.posters.length,
         anySignal([op.signal, timeoutSignal(60000)]),
       );
       if (!current(op)) return;
-      if (refEmbeddings.current.length > 0) {
-        // Fallback cosine similarity query on 224x224 normalized embedding
+      let index = found?.index ?? null;
+      let frame = found?.frame ?? null;
+      if (index === null && refEmbeddings.current.length > 0) {
+        // Fallback: a whole-picture look-up, still subject to the part-by-part check below.
         const url = URL.createObjectURL(file);
         try {
           const img = new Image();
@@ -337,30 +350,31 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
           c.width = 224;
           c.height = 224;
           c.getContext('2d')!.drawImage(img, 0, 0, 224, 224);
-          const { embedding } = captureAndPreprocessFrame(c, {
-            tl: { x: 0, y: 0 },
-            tr: { x: 1, y: 0 },
-            br: { x: 1, y: 1 },
-            bl: { x: 0, y: 1 },
-          });
-          if (index === null) {
-            const best = matchByEmbedding(embedding, refEmbeddings.current, 0.90);
-            if (best) {
-              const idx = library.current.manifest.posters.findIndex((p) => p.id === best.id);
-              if (idx >= 0) index = idx;
-            }
-          }
-          if (index !== null) scoreMatch(embedding, index);
+          const { embedding } = captureAndPreprocessFrame(c, WHOLE);
+          const best = matchByEmbedding(embedding, refEmbeddings.current, 0.90);
+          const idx = best ? library.current.manifest.posters.findIndex((p) => p.id === best.id) : -1;
+          if (idx >= 0) { index = idx; frame = rgbaOf(img, img.naturalWidth, img.naturalHeight); }
         } finally {
           URL.revokeObjectURL(url);
         }
       }
       if (!current(op)) return;
-      if (index === null) {
+      // Only a real match opens: at least 80% of the picture's parts must match the saved picture.
+      let ratio = 0;
+      const poster = index === null ? undefined : library.current.manifest.posters[index];
+      if (poster && frame) {
+        const saved = await savedSignature(poster.image);
+        if (!current(op)) return;
+        ratio = Math.max(found?.quad ? matchRatio(saved, frame, found.quad) : 0, matchRatio(saved, frame, WHOLE));
+        setAccuracy(ratio);
+      }
+      if (index === null || ratio < MATCH_THRESHOLD) {
         setStage('idle');
         setPreview('');
         setChoices(true);
-        setMessage('No match found. Try a clearer photo of a saved picture.');
+        setMessage(index === null
+          ? 'No match found. Try a clearer photo of a saved picture.'
+          : `Not a match: only ${Math.round(ratio * 100)}% of the picture matches (80% needed). Try a clearer, straight photo of the saved picture.`);
         return;
       }
       await matched(index, op);
@@ -405,9 +419,11 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
   const showParticles = Boolean(preview) && (stage === 'matching' || stage === 'preparing' || stage === 'ready' || stage === 'opening');
   // While something loads, the line under the picture cycles through art words; the real status stays for screen readers.
   // Smooth scan progress: each stage has a floor, and the bar keeps easing forward inside it.
-  const [progressFloor, progressCreep] = ({ loading: [0.04, 0.16], idle: [0, 0], scanning: [0.18, 0.5], matching: [0.55, 0.72],
+  const [progressFloor, progressCreep] = ({ loading: [0.04, 0.16], idle: [0, 0], scanning: [0.18, 0.18], matching: [0.55, 0.72],
     preparing: [0.75, 0.94], ready: [1, 1], opening: [1, 1], error: [0, 0] } as Record<Stage, [number, number]>)[stage];
-  const progress = useSmoothProgress(progressFloor, progressCreep);
+  // While looking, the bar only moves with the real match result, never on its own.
+  const live = stage === 'scanning' ? 0.18 + 0.32 * Math.min(1, (accuracy ?? 0) / MATCH_THRESHOLD) : 0;
+  const progress = useSmoothProgress(stage === 'scanning' ? live : progressFloor, stage === 'scanning' ? live : progressCreep);
   const loadingNow = stage === 'loading' || stage === 'matching' || stage === 'preparing' || stage === 'opening';
   useEffect(() => {
     if (!loadingNow) { setWord(''); return; }
@@ -538,9 +554,10 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
           aria-valuenow={Math.round(progress * 100)} hidden={stage === 'idle' || stage === 'error'}>
           <span style={{ transform: `scaleX(${progress})` }} />
         </div>
-        {stage !== 'idle' && stage !== 'error' && <div className="lpv-scan-meter" aria-hidden="true">
+        {stage !== 'idle' && stage !== 'error' && <div className="lpv-scan-meter" aria-hidden="true" data-match={accuracy === null ? undefined : accuracy.toFixed(3)}>
           <span>{SCAN_STAGE_LABEL[stage]}</span>
-          <span>{accuracy !== null && <b title="How closely it matches the saved picture">match {Math.round(accuracy * 100)}%</b>}{stage === 'ready' || stage === 'opening' ? 100 : Math.round(progress * 100)}%</span>
+          <span>{accuracy !== null && <b title="Share of the picture's parts that match the saved picture (80% needed)">match {Math.round(accuracy * 100)}%</b>}
+            {stage === 'scanning' ? (accuracy === null ? 'waiting for the picture' : '') : `${stage === 'ready' || stage === 'opening' ? 100 : Math.round(progress * 100)}%`}</span>
         </div>}
         <p className={`lpv-scan-status${loadingNow ? ' is-loading' : ''}`} role="status" aria-live="polite">
           {loadingNow ? <><span className="lpv-sr">{message}</span><span className="lpv-scan-word" key={word} aria-hidden="true">{word}…</span></> : message}

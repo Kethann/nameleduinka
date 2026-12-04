@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 const range = (min: number, max: number) => z.number().finite().min(min).max(max);
 export const mediaPlacementSchema = z.object({
-  x: range(-3, 3).default(0), y: range(-2, 2).default(0), z: range(-2, 2).default(0),
+  x: range(-3, 3).default(0), y: range(-2, 2).default(0),
+  /** Depth: negative pushes back into the picture, positive brings the layer out towards the viewer (up to right in front). */
+  z: range(-2, 4).default(0),
   scale: range(0.2, 2).default(1), width: range(0.25, 2).default(1), height: range(0.25, 2).default(1),
   rotation: range(-180, 180).default(0), visible: z.boolean().default(true),
   /** How strong this layer's spirit echoes are (0 = none). */
@@ -57,6 +59,10 @@ export const gallerySettingsSchema = z.object({
   /** Room decoration: framed pictures, borderless cut-outs, wall text and objects. No count limit. */
   roomDecor: z.array(roomDecorSchema).default([]),
   smokeEnabled: z.boolean().default(true),
+  /** Glowing particles drifting through the room, gathering on the layers' edges (0 = none). */
+  roomParticles: range(0, 1).default(0.7),
+  /** The experience's own soft sound: an ambient swell and a whoosh as each layer flies out. */
+  effectSound: z.boolean().default(true),
   /** See-through "spirit" copies stepping out behind each picture/video layer. */
   spiritEchoes: z.boolean().default(true),
   smokeX: range(-3, 3).default(0), smokeY: range(-2, 2).default(0), smokeZ: range(-2, 2).default(0),
@@ -72,7 +78,9 @@ export const gallerySettingsSchema = z.object({
   extractAmount: range(0.2, 1), splashSize: range(0.55, 1.5),
   smokeDensity: range(0.25, 1.5), smokeSize: range(0.6, 2.2),
   roomSpread: range(0.35, 2), frameScale: range(0.4, 2.2),
-  frameSpread: range(0.15, 2), frameDepth: range(0.5, 1.5),
+  frameSpread: range(0.15, 2),
+  /** How far out the layers fly: above 1.5 they come right up to the viewer. */
+  frameDepth: range(0.5, 2.5),
   paletteRichness: range(0.75, 1.4), timelineSpeed: range(0.4, 2.2), smokeBlend: range(0, 1),
   dimRoomDuringVideo: z.boolean(), unmuteVideo: z.boolean(), autoReturn: z.boolean(),
   cinematicCamera: z.boolean(), inspectLayers: z.boolean(),
@@ -83,7 +91,9 @@ export type GallerySettings = z.infer<typeof gallerySettingsSchema>;
 export const TEXT_LAYER_LENGTH = 120;
 export const galleryTextSchema = z.object({
   text: z.string().trim().min(1).max(TEXT_LAYER_LENGTH),
-  style: z.enum(['title', 'typewriter', 'cinema']).default('title'),
+  style: z.enum(['title', 'typewriter', 'cinema', 'handwritten', 'neon']).default('title'),
+  /** How the words appear: written in as if by hand, typed letter by letter, or faded in with the layer. */
+  reveal: z.enum(['write', 'type', 'fade']).default('write'),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#ffffff'),
 });
 export type GalleryText = z.infer<typeof galleryTextSchema>;

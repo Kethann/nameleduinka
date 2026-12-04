@@ -71,6 +71,8 @@ export class OneEuroVec3 {
 }
 
 /** How close (gallery z) flying layers may come in Camera view: never nearer than 45% of the way to the phone, nor 0.6 units from the lens. */
-export function cameraNearLimit(cameraDistance: number): number {
-  return cameraDistance - Math.max(0.6, cameraDistance * 0.45);
+export function cameraNearLimit(cameraDistance: number, closeness = 0): number {
+  // closeness 0..1 (the creator's "bring closer"): layers may come right up to the phone, never into the lens.
+  const k = Math.max(0, Math.min(1, closeness));
+  return cameraDistance - Math.max(0.6 - 0.35 * k, cameraDistance * 0.45 * (1 - 0.65 * k));
 }

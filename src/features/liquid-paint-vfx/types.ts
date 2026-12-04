@@ -47,7 +47,7 @@ export interface VfxSettings extends GallerySettings {
   roomSpread: number; // 0.35 - 2.00 (default 1.0)
   frameScale: number; // 0.40 - 2.20 (default 1.0)
   frameSpread: number; // 0.15 - 2.00 (default 1.0)
-  frameDepth: number; // 0.50 - 1.50 (default 1.0)
+  frameDepth: number; // 0.50 - 2.50 (default 1.0); above 1.5 layers come right up to the viewer
   paletteRichness: number; // 0.75 - 1.40 (default 1.10)
   timelineSpeed: number; // 0.40 - 2.20 (default 1.0)
   smokeBlend: number; // 0.25 - 1.00 (default 0.78)
@@ -63,7 +63,7 @@ export const DEFAULT_VFX_SETTINGS: VfxSettings = {
   display: 'picture',
   artworkPlacement: { ...DEFAULT_MEDIA_PLACEMENT },
   videoPlacements: [], photoPlacements: [], textPlacements: [], layerOrder: [], roomDecor: [],
-  smokeEnabled: true, spiritEchoes: true, smokeX: 0, smokeY: 0, smokeZ: 0,
+  smokeEnabled: true, roomParticles: 0.7, effectSound: true, spiritEchoes: true, smokeX: 0, smokeY: 0, smokeZ: 0,
   wallMessage: '',
   messageSide: 'left',
   messageInk: 'auto',

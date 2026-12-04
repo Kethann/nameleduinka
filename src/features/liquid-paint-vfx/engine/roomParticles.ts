@@ -1,0 +1,278 @@
+import * as THREE from 'three';
+import type { LayerFrame } from './mediaQueue';
+
+/** Most layers the particles follow at once (the queue has at most 6). */
+export const PARTICLE_LAYERS = 6;
+
+/**
+ * Glowing particles through the whole room, anchored in the scene (so turning the phone or the view
+ * shows real depth and parallax). Each one drifts at its own random speed and direction.
+ *
+ * About half of them are "gatherers": while a layer flies they join its smoky edges in the layer's
+ * own colours; as the layer sinks into the picture they settle onto the picture itself, in depth and
+ * in the picture's colours, forming it; then they drift off to the next layer.
+ * Close to the camera they open up into soft bokeh discs.
+ *
+ * Everything moves on the GPU: one draw call, no per-frame buffer uploads.
+ */
+export class RoomParticles {
+  readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly settle = new Float32Array(PARTICLE_LAYERS);
+  private readonly material: THREE.ShaderMaterial;
+
+  constructor(count: number) {
+    const geo = new THREE.BufferGeometry();
+    const base = new Float32Array(count * 3);
+    const rand = new Float32Array(count * 4);
+    const role = new Float32Array(count * 3);
+    // Fixed seed per index: the same room every time a gallery opens on this device.
+    const rnd = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+    for (let i = 0; i < count; i++) {
+      base.set([rnd(i * 3 + 1), rnd(i * 3 + 2), rnd(i * 3 + 3)], i * 3);
+      // speed, phase, size, palette pick
+      rand.set([rnd(i * 7 + 11), rnd(i * 7 + 12), rnd(i * 7 + 13), rnd(i * 7 + 14)], i * 4);
+      // gatherer (0/1), which layer (0..1), where on its edge (0..1)
+      role.set([rnd(i * 5 + 21) < 0.46 ? 1 : 0, rnd(i * 5 + 22), rnd(i * 5 + 23)], i * 3);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(base, 3));
+    geo.setAttribute('aRand', new THREE.BufferAttribute(rand, 4));
+    geo.setAttribute('aRole', new THREE.BufferAttribute(role, 3));
+    // The shader moves every particle anywhere in the room: never cull the cloud as a whole.
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+
+    this.material = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uAmount: { value: 0 },
+        uViewH: { value: 800 },
+        uMaxPoint: { value: 128 },
+        uBoxMin: { value: new THREE.Vector3(-4, -2, -0.2) },
+        uBoxMax: { value: new THREE.Vector3(4, 3, 8) },
+        uLayerCount: { value: 0 },
+        uLayerPos: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector4()) },
+        uLayerSize: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector2(0.5, 0.5)) },
+        uLayerCol: { value: Array.from({ length: PARTICLE_LAYERS * 4 }, () => new THREE.Color(1, 0.8, 0.5)) },
+        uSettle: { value: Array.from({ length: PARTICLE_LAYERS }, () => 0) },
+        uPalette: { value: Array.from({ length: 6 }, () => new THREE.Color(1, 0.78, 0.45)) },
+        uArt: { value: null as THREE.Texture | null },
+        uArtOn: { value: 0 },
+        uArtMatrix: { value: new THREE.Matrix4() },
+        uArtSize: { value: new THREE.Vector2(2.6, 3.25) },
+        uArtRect: { value: new THREE.Vector4(0, 0, 1, 1) },
+        uDepth: { value: null as THREE.Texture | null },
+        uDepthOn: { value: 0 },
+        uForm: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec4 aRand;
+        attribute vec3 aRole;
+        uniform float uTime;
+        uniform float uAmount;
+        uniform float uViewH;
+        uniform float uMaxPoint;
+        uniform vec3 uBoxMin;
+        uniform vec3 uBoxMax;
+        uniform int uLayerCount;
+        uniform vec4 uLayerPos[${PARTICLE_LAYERS}];
+        uniform vec2 uLayerSize[${PARTICLE_LAYERS}];
+        uniform vec3 uLayerCol[${PARTICLE_LAYERS * 4}];
+        uniform float uSettle[${PARTICLE_LAYERS}];
+        uniform vec3 uPalette[6];
+        uniform sampler2D uArt;
+        uniform float uArtOn;
+        uniform mat4 uArtMatrix;
+        uniform vec2 uArtSize;
+        uniform vec4 uArtRect;
+        uniform sampler2D uDepth;
+        uniform float uDepthOn;
+        uniform float uForm;
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vBokeh;
+
+        // A point of the picture in real depth: the depth model's map when there is one (near = out of
+        // the wall, towards the viewer), else a light guess from brightness. Colour is the picture's own.
+        vec3 artPoint(vec2 uv, float t, out vec3 artCol) {
+          vec3 art = texture2D(uArt, uv).rgb;
+          float lum = dot(art, vec3(0.2126, 0.7152, 0.0722));
+          float depth = uDepthOn > 0.5 ? texture2D(uDepth, vec2(uv.x, 1.0 - uv.y)).r * 0.5 : lum * 0.22;
+          artCol = art * 1.2 + 0.04;
+          return (uArtMatrix * vec4((uv - 0.5) * uArtSize, 0.03 + depth + sin(t) * 0.008, 1.0)).xyz;
+        }
+
+        void main() {
+          vec3 box = uBoxMax - uBoxMin;
+          // Free drift: every particle has its own speed and heading (slightly rising, like warm air),
+          // plus a slow sway, and wraps around the room so the air is never empty.
+          float speed = mix(0.012, 0.17, aRand.x * aRand.x);
+          float h = aRand.y * 6.2831;
+          vec3 dir = normalize(vec3(sin(h), 0.25 + 0.6 * cos(h * 1.7 + 1.1), cos(h + 1.3)));
+          float t = uTime * (0.15 + aRand.x * 0.45) + aRand.y * 40.0;
+          vec3 sway = vec3(sin(t * 0.7), cos(t * 0.53), sin(t * 0.61 + 1.0)) * (0.05 + 0.12 * aRand.z);
+          vec3 p01 = fract(position + (dir * speed * uTime + sway) / box);
+          vec3 freePos = uBoxMin + p01 * box;
+          // Fade in and out at the wrap so nothing pops.
+          vec3 edgeFade = smoothstep(0.0, 0.05, p01) * smoothstep(1.0, 0.95, p01);
+          float wrapFade = edgeFade.x * edgeFade.y * edgeFade.z;
+          vec3 col = uPalette[int(aRand.w * 5.999)];
+
+          vec3 pos = freePos;
+          float gatherAmt = 0.0;
+          if (aRole.x > 0.5 && uLayerCount > 0) {
+            int k = int(aRole.y * float(uLayerCount) - 0.0001);
+            vec4 L = uLayerPos[k];
+            vec2 hs = uLayerSize[k];
+            // A spot on the layer's edge that creeps slowly around it, pushed out into its smoke.
+            float per = 2.0 * (hs.x + hs.y);
+            float e = fract(aRole.z + uTime * 0.004 * (aRand.x - 0.5)) * 2.0 * per;
+            vec2 q; vec2 n;
+            if (e < 2.0 * hs.x) { q = vec2(-hs.x + e, -hs.y); n = vec2(0.0, -1.0); }
+            else if (e < 2.0 * hs.x + 2.0 * hs.y) { q = vec2(hs.x, -hs.y + e - 2.0 * hs.x); n = vec2(1.0, 0.0); }
+            else if (e < 4.0 * hs.x + 2.0 * hs.y) { q = vec2(hs.x - (e - 2.0 * hs.x - 2.0 * hs.y), hs.y); n = vec2(0.0, 1.0); }
+            else { q = vec2(-hs.x, hs.y - (e - 4.0 * hs.x - 2.0 * hs.y)); n = vec2(-1.0, 0.0); }
+            float out_ = (0.02 + 0.16 * aRand.z * aRand.z) * (n.y < 0.0 ? 1.4 : 1.0);
+            vec3 wob = vec3(sin(t * 1.3), cos(t * 1.1), sin(t * 0.9)) * 0.03;
+            vec3 edgePos = L.xyz + vec3(q + n * out_, (aRand.y - 0.5) * 0.16) + wob;
+            vec3 edgeCol = uLayerCol[k * 4 + (q.y > 0.0 ? 0 : 2) + (q.x > 0.0 ? 1 : 0)];
+            gatherAmt = L.w;
+            pos = mix(freePos, edgePos, gatherAmt);
+            col = mix(col, edgeCol, gatherAmt);
+
+            // As the layer sinks into the picture, its particles settle onto the picture in depth.
+            float s = smoothstep(aRand.w * 0.45, aRand.w * 0.45 + 0.55, uSettle[k]) * uArtOn;
+            if (s > 0.001) {
+              vec3 artCol;
+              vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, position.xy), t, artCol);
+              pos = mix(pos, artPos, s);
+              col = mix(col, artCol, s);
+              gatherAmt = max(gatherAmt, s);
+            }
+          }
+
+          // Final formation: as the layers end, most particles fly in from all over the room and build
+          // the picture in depth, each at its own moment, before the picture itself shows through.
+          float formAmt = 0.0;
+          if (uForm > 0.001 && uArtOn > 0.5 && aRand.z > 0.18) {
+            formAmt = smoothstep(aRand.w * 0.5, aRand.w * 0.5 + 0.5, uForm);
+            vec3 artCol;
+            vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, fract(position.xy + aRole.yz * 0.37)), t, artCol);
+            pos = mix(pos, artPos, formAmt);
+            col = mix(col, artCol, formAmt);
+            gatherAmt = max(gatherAmt, formAmt);
+          }
+
+          vec4 mv = viewMatrix * vec4(pos, 1.0);
+          float depth = -mv.z;
+          gl_Position = projectionMatrix * mv;
+          // Close to the camera a particle opens into a soft bokeh disc.
+          // Only about one in six opens up; the rest step aside near the lens, so the view never fogs over.
+          float bokehOne = step(0.83, fract(aRand.y * 7.31 + aRand.z));
+          float near = smoothstep(1.7, 0.4, depth) * bokehOne;
+          // Particles building the picture are finer and denser, like grains of light.
+          float worldSize = mix(0.010, 0.032, aRand.z * aRand.z) * (1.0 + gatherAmt * 0.5) * mix(1.0, 0.7, formAmt);
+          float px = worldSize * uViewH * projectionMatrix[1][1] * 0.5 / max(depth, 0.05);
+          px *= 1.0 + near * 6.0;
+          gl_PointSize = clamp(px, 1.0, uMaxPoint);
+          vBokeh = near;
+          float twinkle = 0.7 + 0.3 * sin(uTime * (1.0 + aRand.x * 2.5) + aRand.y * 30.0);
+          float tooClose = bokehOne > 0.5 ? smoothstep(0.15, 0.4, depth) : smoothstep(0.3, 0.8, depth);
+          float freeDim = mix(0.55, 1.0, gatherAmt); // drifting ones are quieter than the gathered ones
+          vAlpha = uAmount * wrapFade * twinkle * tooClose * freeDim * mix(1.0, 0.2, near) * step(0.0, depth);
+          vColor = col;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec3 vColor;
+        varying float vAlpha;
+        varying float vBokeh;
+        void main() {
+          vec2 c = gl_PointCoord * 2.0 - 1.0;
+          float r = length(c);
+          if (r > 1.0 || vAlpha < 0.002) discard;
+          float spark = exp(-r * r * 6.0) + smoothstep(0.3, 0.0, r) * 0.6;
+          // Bokeh: an even disc with a slightly brighter rim and a soft edge, like an out-of-focus light.
+          float disc = smoothstep(1.0, 0.82, r) * (0.55 + 0.45 * smoothstep(0.55, 0.92, r));
+          float shape = mix(spark, disc, vBokeh);
+          // A warm white heart keeps the tiny ones glowing even in dark colours.
+          vec3 col = vColor * 1.25 + vec3(0.09, 0.07, 0.04) * (1.0 - vBokeh) * smoothstep(0.35, 0.0, r);
+          gl_FragColor = vec4(col, shape * vAlpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    this.points = new THREE.Points(geo, this.material);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 60;
+  }
+
+  /** Room box the particles drift in (scene units). */
+  setBox(min: THREE.Vector3, max: THREE.Vector3): void {
+    (this.material.uniforms.uBoxMin!.value as THREE.Vector3).copy(min);
+    (this.material.uniforms.uBoxMax!.value as THREE.Vector3).copy(max);
+  }
+
+  /** The picture the particles settle onto. */
+  setArt(texture: THREE.Texture | null, matrixWorld: THREE.Matrix4, width: number, height: number, rect?: THREE.Vector4): void {
+    const u = this.material.uniforms;
+    u.uArt!.value = texture;
+    u.uArtOn!.value = texture ? 1 : 0;
+    (u.uArtMatrix!.value as THREE.Matrix4).copy(matrixWorld);
+    (u.uArtSize!.value as THREE.Vector2).set(width, height);
+    if (rect) (u.uArtRect!.value as THREE.Vector4).copy(rect);
+  }
+
+  get depthTexture(): THREE.Texture | null { return this.material.uniforms.uDepth!.value as THREE.Texture | null; }
+
+  /** Depth of the picture (from the depth model), or null to guess it from brightness. */
+  setDepth(texture: THREE.Texture | null): void {
+    this.material.uniforms.uDepth!.value = texture;
+    this.material.uniforms.uDepthOn!.value = texture ? 1 : 0;
+  }
+
+  /** 0..1: how far the final formation of the picture has come. */
+  setFormation(amount: number): void { this.material.uniforms.uForm!.value = amount; }
+
+  /** Free-drifting particle colours: the picture's palette mixed with the layer playing now. */
+  setPalette(colors: readonly THREE.Color[]): void {
+    const pal = this.material.uniforms.uPalette!.value as THREE.Color[];
+    if (!colors.length) return;
+    pal.forEach((c, i) => c.copy(colors[i % colors.length]!));
+  }
+
+  update(dt: number, time: number, amount: number, frames: readonly LayerFrame[], viewHeight: number, maxPoint: number): void {
+    const u = this.material.uniforms;
+    u.uTime!.value = time;
+    u.uAmount!.value = amount;
+    u.uViewH!.value = viewHeight;
+    u.uMaxPoint!.value = maxPoint;
+    this.points.visible = amount > 0.004;
+    const n = Math.min(PARTICLE_LAYERS, frames.length);
+    u.uLayerCount!.value = n;
+    const pos = u.uLayerPos!.value as THREE.Vector4[];
+    const size = u.uLayerSize!.value as THREE.Vector2[];
+    const col = u.uLayerCol!.value as THREE.Color[];
+    const settle = u.uSettle!.value as number[];
+    for (let k = 0; k < PARTICLE_LAYERS; k++) {
+      const f = frames[k];
+      if (!f || k >= n) { pos[k]!.w = 0; this.settle[k] = Math.max(0, this.settle[k]! - dt * 0.4); settle[k] = this.settle[k]!; continue; }
+      pos[k]!.set(f.position.x, f.position.y, f.position.z, f.strength);
+      size[k]!.set(f.halfW, f.halfH);
+      for (let q = 0; q < 4; q++) col[k * 4 + q]!.copy(f.quad[q] ?? f.color);
+      // Settling follows the layer down into the picture, then lets go slowly once it is gone.
+      const target = THREE.MathUtils.smoothstep(f.progress, 0.7, 0.97) * f.visibility;
+      this.settle[k] = target >= this.settle[k]! ? target : Math.max(target, this.settle[k]! - dt * 0.33);
+      settle[k] = this.settle[k]!;
+    }
+  }
+
+  dispose(): void {
+    (this.material.uniforms.uDepth!.value as THREE.Texture | null)?.dispose();
+    this.points.geometry.dispose();
+    this.material.dispose();
+  }
+}

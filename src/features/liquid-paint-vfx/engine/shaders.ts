@@ -545,6 +545,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
       uEntrance: { value: 0 }, // 0 smoke sweep, 1 brush strokes, 2 soft fade, 3 rise
       uGhost: { value: 0 }, // 0 = the layer itself; > 0 = a see-through "spirit" echo of it, this strong
       uFocus: { value: new THREE.Vector3(0.5, 0.5, 0.32) }, // echo's subject in media coords (x, y up) and radius
+      uCrop: { value: new THREE.Vector4(0, 0, 1, 1) }, // the real picture inside the texture (black bars left out)
+      uText: { value: new THREE.Vector4(0, 0, 0, -1) }, // text layers: top pad, line height, lines, reveal (0 write, 1 type, 2 fade); w < 0 not text
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -558,6 +560,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
       uniform float uEntrance;
       uniform vec3 uFocus;
       uniform sampler2D uTex;
+      uniform vec4 uCrop;
+      uniform vec4 uText;
       uniform float uIsVideo;
       uniform float uHasAlpha;
       uniform float uPad;
@@ -575,7 +579,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
       }
       vec4 media(vec2 uv) {
-        vec4 t = texture2D(uTex, clamp(uv, 0.002, 0.998));
+        vec2 c = mix(uCrop.xy, uCrop.zw, clamp(uv, 0.0, 1.0));
+        vec4 t = texture2D(uTex, clamp(c, uCrop.xy + 0.002, uCrop.zw - 0.002));
         if (uIsVideo > 0.5) t.rgb = toLinear(t.rgb);
         if (uHasAlpha < 0.5) t.a = 1.0;
         return t;
@@ -646,7 +651,24 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         }
         float exitFade = 1.0 - smoothstep(0.80, 1.0, uProgress);
 
+        // Text writes itself in: line by line, left to right, with a bright pen tip at the front
+        // (or typed in letter steps). Echoes of text are off, so this is only the layer itself.
+        float pen = 0.0;
+        if (uText.w > -0.5 && uText.w < 1.5) {
+          float n = max(uText.z, 1.0);
+          float wr = smoothstep(0.02, 0.36, uProgress) * 1.03;
+          float li = clamp(floor((1.0 - m.y - uText.x) / max(uText.y, 0.01)), 0.0, n - 1.0);
+          float typed = uText.w > 0.5 ? 1.0 : 0.0;
+          float xo = mix(m.x, floor(m.x * 30.0) / 30.0, typed);
+          float order = (li + clamp(xo, 0.0, 1.0)) / n;
+          float soft = mix(0.03, 0.002, typed) / n;
+          reveal = 1.0 - smoothstep(wr - soft, wr, order);
+          float d = (order - wr) * n * 18.0;
+          pen = exp(-d * d) * (1.0 - typed) * (1.0 - smoothstep(0.95, 1.03, wr));
+        }
+
         vec4 tex = media(m);
+        tex.rgb = mix(tex.rgb, vec3(1.0, 0.97, 0.9), pen * 0.7);
         // Depth of field: sharp at the front, softer the further back (echoes a touch softer still).
         float dof = smoothstep(0.45, 0.95, uProgress) * 0.006 + (uGhost > 0.0 ? 0.0035 : 0.0);
         if (dof > 0.0006) {
@@ -840,6 +862,7 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
       uVisibility: { value: 0 },
       uAmount: { value: 0.6 },
       uSeed: { value: 0 },
+      uCrop: { value: new THREE.Vector4(0, 0, 1, 1) },
     },
     vertexShader: /* glsl */ `
       attribute vec2 aEdge;
@@ -883,6 +906,7 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
       uniform float uIsVideo;
       uniform float uHasAlpha;
       uniform vec3 uColor;
+      uniform vec4 uCrop;
       uniform float uTime;
       uniform float uProgress;
       uniform float uVisibility;
@@ -919,12 +943,14 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         float envelope = smoothstep(0.0, 0.12, uProgress) * (1.0 - smoothstep(0.78, 1.0, uProgress));
         float alpha = density * envelope * uVisibility * uAmount * mix(0.46, 0.3, vWisp);
         if (alpha < 0.004) discard;
-        vec3 c = texture2D(uTex, vSample).rgb;
+        vec3 c = texture2D(uTex, mix(uCrop.xy, uCrop.zw, vSample)).rgb;
         if (uIsVideo > 0.5) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
         c = mix(c, uColor, uHasAlpha);
-        // Keep the media's own hue; lift near-black a touch so smoke from dark edges still reads as smoke.
+        // Keep the media's own hue. Smoke from near-black edges thins out instead of turning grey:
+        // grey puffs read as dirty blobs on a real wall.
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        c = c * (1.0 + 0.8 * (1.0 - smoothstep(0.0, 0.2, luma))) + 0.025;
+        alpha *= mix(0.25, 1.0, smoothstep(0.02, 0.2, luma));
+        c = c * (1.0 + 0.5 * (1.0 - smoothstep(0.0, 0.2, luma)));
         c *= mix(0.78, 1.22, lit) * mix(0.9, 1.1, f);
         gl_FragColor = vec4(c, min(alpha, 0.68));
         #include <tonemapping_fragment>

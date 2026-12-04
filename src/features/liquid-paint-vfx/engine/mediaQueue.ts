@@ -4,6 +4,7 @@ import { placeMedia } from '../../../content/mediaPlacement';
 import type { MediaMode, PaletteSwatch, PhotoFrame, VideoClip } from '../types';
 import { createLayerShaderMaterial, createLayerSmokeGeometry, createLayerSmokeMaterial, LAYER_PAD } from './shaders';
 import { focusPointsOf, type FocusPoint } from './focusPoints';
+import { findContentRect, mergeCrop, type CropRect } from './mediaBars';
 import { orderedLayers, type LayerCounts, type LayerKind, type LayerRef } from '../../../content/layerOrder';
 
 const DEMO_W = 512;
@@ -50,9 +51,43 @@ interface QueueItem {
   hasAlpha: boolean;
   isVideo: boolean;
   color: THREE.Color;
+  /** The real picture inside the texture (x0, y0, x1, y1 in UV): black bars are left out. */
+  crop: THREE.Vector4;
+  quad: THREE.Color[];
+  /** Text only: top padding, line height (fractions of the height), line count, reveal (0 write, 1 type, 2 fade). w = -1: not text. */
+  textLayout: THREE.Vector4;
 }
-interface ClipResource { clip: VideoClip; video: HTMLVideoElement; texture: THREE.VideoTexture; color: THREE.Color }
-interface PictureResource { key: string; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; aspect: number; hasAlpha: boolean; color: THREE.Color }
+const NO_TEXT = new THREE.Vector4(0, 0, 0, -1);
+interface ClipResource { clip: VideoClip; video: HTMLVideoElement; texture: THREE.VideoTexture; color: THREE.Color; quad: THREE.Color[]; crop: THREE.Vector4; bars: CropRect | null; barChecks: number }
+interface PictureResource { key: string; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; aspect: number; hasAlpha: boolean; color: THREE.Color; crop?: THREE.Vector4; quad?: THREE.Color[]; textLayout?: THREE.Vector4 }
+/** Layer frame for the room particles: where it is, how big, how visible and its colour. */
+export interface LayerFrame {
+  position: THREE.Vector3; halfW: number; halfH: number;
+  /** 0..1: how much the particles gather on it now (it is flying and visible). */
+  strength: number;
+  progress: number; visibility: number;
+  color: THREE.Color;
+  /** Colours of its four parts: top-left, top-right, bottom-left, bottom-right. */
+  quad: THREE.Color[];
+}
+
+const BAR_SIZE = 48;
+let barCtx: CanvasRenderingContext2D | null = null;
+/** Content rectangle of a frame (black bars left out), or null if it is too dark to tell. */
+function detectBars(source: CanvasImageSource): CropRect | null {
+  try {
+    if (!barCtx) {
+      const c = document.createElement('canvas');
+      c.width = BAR_SIZE; c.height = BAR_SIZE;
+      barCtx = c.getContext('2d', { willReadFrequently: true });
+    }
+    if (!barCtx) return null;
+    barCtx.clearRect(0, 0, BAR_SIZE, BAR_SIZE);
+    barCtx.drawImage(source, 0, 0, BAR_SIZE, BAR_SIZE);
+    return findContentRect(barCtx.getImageData(0, 0, BAR_SIZE, BAR_SIZE).data, BAR_SIZE, BAR_SIZE);
+  } catch { return null; }
+}
+const FULL = () => new THREE.Vector4(0, 0, 1, 1);
 interface Slot {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   /** Volumetric edge smoke, a child of the layer so it travels with it. */
@@ -64,11 +99,13 @@ interface Slot {
   item: QueueItem | null;
 }
 
-function sampleImageInfo(source: CanvasImageSource, ctx: CanvasRenderingContext2D): { color: THREE.Color; hasAlpha: boolean } {
+function sampleImageInfo(source: CanvasImageSource, ctx: CanvasRenderingContext2D): { color: THREE.Color; hasAlpha: boolean; quad: THREE.Color[] } {
   ctx.clearRect(0, 0, 16, 16);
   ctx.drawImage(source, 0, 0, 16, 16);
   const data = ctx.getImageData(0, 0, 16, 16).data;
   let best = -1; let r = 180; let g = 120; let b = 80; let transparent = 0;
+  // Each quarter's own colour (vivid pixels count more), for particles that take the colours around a layer.
+  const sums = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
   for (let i = 0; i < data.length; i += 4) {
     const pr = data[i] ?? 0; const pg = data[i + 1] ?? 0; const pb = data[i + 2] ?? 0; const pa = data[i + 3] ?? 0;
     if (pa < 235) transparent++;
@@ -78,9 +115,18 @@ function sampleImageInfo(source: CanvasImageSource, ctx: CanvasRenderingContext2
     // Prefer vivid, mid-bright colours: they make a believable glow.
     const score = (sat * 1.6 + 20) * (lum > 25 && lum < 235 ? 1 : 0.25);
     if (score > best) { best = score; r = pr; g = pg; b = pb; }
+    const px = (i / 4) % 16, py = Math.floor(i / 64);
+    const q = sums[(py < 8 ? 0 : 2) + (px < 8 ? 0 : 1)]!;
+    const w = score;
+    q[0]! += pr * w; q[1]! += pg * w; q[2]! += pb * w; q[3]! += w;
   }
-  return { color: new THREE.Color(r / 255, g / 255, b / 255), hasAlpha: transparent > 8 };
+  const color = new THREE.Color(r / 255, g / 255, b / 255);
+  // Lifted to a glowing brightness (same hue), so particles in a dark part still show.
+  const lift = (c: THREE.Color) => { const m = Math.max(c.r, c.g, c.b); return m > 0.02 && m < 0.45 ? c.multiplyScalar(0.45 / m) : c; };
+  const quad = sums.map(([sr, sg, sb, sw]) => lift(sw! > 0 ? new THREE.Color(sr! / sw! / 255, sg! / sw! / 255, sb! / sw! / 255) : color.clone()));
+  return { color, hasAlpha: transparent > 8, quad };
 }
+const quadOf = (c: THREE.Color) => [c.clone(), c.clone(), c.clone(), c.clone()];
 
 const hash = (n: number) => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
@@ -89,6 +135,7 @@ const ENTRANCE_CODE: Record<LayerEntrance, number> = { smoke: 0, brush: 1, fade:
 const ECHO_STRENGTH = [0.58, 0.46, 0.34, 0.24];
 const echoInverse = new THREE.Matrix4();
 const echoTarget = new THREE.Vector3();
+const scratchScale = new THREE.Vector3();
 
 export class MediaDepthQueue {
   /** The flying layers. */
@@ -238,6 +285,8 @@ export class MediaDepthQueue {
   getTargetVideoTexture(): THREE.VideoTexture | null {
     return this.videoPlacements[0]?.visible !== false ? this.clips[0]?.texture ?? null : null;
   }
+  /** How many layers have started their flight so far (a new one means a new whoosh). */
+  get flightsStarted(): number { return this.nextSegmentId; }
   /** Colour and strength of the layer flying past right now, for tinting the room smoke. */
   getHeroTint(): { color: THREE.Color; strength: number } {
     return { color: this.heroColor, strength: this.heroStrength };
@@ -300,7 +349,7 @@ export class MediaDepthQueue {
         texture.minFilter = this.lowTier ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
         texture.generateMipmaps = !this.lowTier;
         texture.anisotropy = this.lowTier ? 1 : 4;
-        resolve({ clip, video, texture, color: new THREE.Color(0xd99b52) });
+        resolve({ clip, video, texture, color: new THREE.Color(0xd99b52), quad: quadOf(new THREE.Color(0xd99b52)), crop: FULL(), bars: null, barChecks: 0 });
       };
       const cancel = () => {
         cleanup(); video.pause(); video.removeAttribute('src'); video.load();
@@ -331,7 +380,7 @@ export class MediaDepthQueue {
       throw failure.reason;
     }
     this.clips = loaded;
-    for (const c of loaded) c.color.copy(sampleImageInfo(c.video, this.sampleCtx).color);
+    for (const c of loaded) { const info = sampleImageInfo(c.video, this.sampleCtx); c.color.copy(info.color); info.quad.forEach((q, k) => c.quad[k]!.copy(q)); this.checkVideoBars(c); }
     this.rebuildItems();
     this.syncPlayback();
     this.updateVideoAudio();
@@ -379,7 +428,9 @@ export class MediaDepthQueue {
     canvas.height = Math.max(1, Math.round(h0 * scale));
     canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
     const info = sampleImageInfo(image, this.sampleCtx);
-    return { key, canvas, texture: this.canvasTexture(canvas, true), aspect: w0 / h0, hasAlpha: info.hasAlpha, color: info.color };
+    const bars = info.hasAlpha ? null : detectBars(canvas);
+    const crop = bars ? new THREE.Vector4(...bars) : FULL();
+    return { key, canvas, texture: this.canvasTexture(canvas, true), aspect: w0 / h0, hasAlpha: info.hasAlpha, color: info.color, crop, quad: info.quad };
   }
 
   private pictureFromText(key: string, layer: GalleryText): PictureResource {
@@ -387,11 +438,16 @@ export class MediaDepthQueue {
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
     const typewriter = layer.style === 'typewriter';
     const cinema = layer.style === 'cinema';
-    const size = typewriter ? 64 : cinema ? 84 : 92;
+    const hand = layer.style === 'handwritten';
+    const neon = layer.style === 'neon';
+    const size = typewriter ? 64 : cinema ? 84 : hand ? 96 : neon ? 88 : 92;
+    // Fonts every phone, tablet and computer already has (no downloads): script faces fall back in order.
     const font = typewriter ? `600 ${size}px "Courier New", ui-monospace, monospace`
       : cinema ? `400 ${size}px Georgia, "Times New Roman", serif`
+      : hand ? `400 ${size}px "Segoe Script", "Snell Roundhand", "Bradley Hand", "Brush Script MT", "Apple Chancery", cursive`
+      : neon ? `300 ${size}px "Avenir Next", "Segoe UI Light", "Segoe UI", system-ui, -apple-system, sans-serif`
       : `800 ${size}px "Segoe UI", system-ui, -apple-system, sans-serif`;
-    const lines = wrapLayerText(typewriter || cinema ? layer.text : layer.text.toUpperCase(), typewriter ? 26 : cinema ? 22 : 16);
+    const lines = wrapLayerText(layer.style === 'title' ? layer.text.toUpperCase() : layer.text, typewriter ? 26 : cinema || hand ? 22 : 16);
     const lineHeight = size * 1.22;
     const pad = size * 0.7;
     ctx.font = font;
@@ -415,11 +471,24 @@ export class MediaDepthQueue {
       draw(size * 0.8, layer.color, 0.35);
       draw(size * 0.25, '#ffffff', 0.62);
       ctx.globalAlpha = 1;
+    } else if (neon) {
+      // Neon tube: two wide glows in its colour, then a thin white-hot core.
+      draw(size * 0.9, layer.color, 0.55);
+      draw(size * 0.35, layer.color, 0.9);
+      draw(size * 0.06, '#ffffff');
+      ctx.globalAlpha = 1;
+    } else if (hand) {
+      draw(size * 0.2, layer.color, 0.5); // ink bleed
+      draw(0, layer.color);
+      ctx.globalAlpha = 1;
     } else {
       draw(size * 0.45, layer.color); // soft coloured glow
       draw(0, typewriter ? layer.color : '#ffffff'); // crisp letters
     }
-    return { key, canvas, texture: this.canvasTexture(canvas, true), aspect: canvas.width / canvas.height, hasAlpha: true, color };
+    // Where the lines are, so the shader can write them in line by line (top first, left to right).
+    const textLayout = new THREE.Vector4(pad / canvas.height, lineHeight / canvas.height, lines.length,
+      layer.reveal === 'fade' ? 2 : layer.reveal === 'type' ? 1 : 0);
+    return { key, canvas, texture: this.canvasTexture(canvas, true), aspect: canvas.width / canvas.height, hasAlpha: true, color, textLayout };
   }
 
   // ---- queue ------------------------------------------------------------------
@@ -427,8 +496,9 @@ export class MediaDepthQueue {
   private rebuildItems(): void {
     const order = layerOrder({ video: this.clips.length, photo: this.photos.length, text: this.texts.length },
       this.targetOnFrame && this.clips.length > 0, this.savedOrder);
-    const asItem = (kind: QueueItem['kind'], index: number, r: { texture: THREE.Texture; color: THREE.Color }, aspect: number, hasAlpha: boolean): QueueItem =>
-      ({ kind, index, texture: r.texture, aspect, hasAlpha, isVideo: kind === 'video', color: r.color });
+    const asItem = (kind: QueueItem['kind'], index: number, r: { texture: THREE.Texture; color: THREE.Color; crop?: THREE.Vector4; quad?: THREE.Color[]; textLayout?: THREE.Vector4 }, aspect: number, hasAlpha: boolean): QueueItem =>
+      ({ kind, index, texture: r.texture, aspect, hasAlpha, isVideo: kind === 'video', color: r.color, crop: r.crop ?? FULL(),
+        quad: r.quad ?? [r.color, r.color, r.color, r.color], textLayout: r.textLayout ?? NO_TEXT });
     this.items = order.map(({ kind, index }) => {
       if (kind === 'video') {
         const c = this.clips[index]!;
@@ -555,11 +625,14 @@ export class MediaDepthQueue {
       const x = THREE.MathUtils.clamp(Math.cos(lane) * radius * 1.2 + Math.sin(elapsed * 0.27 + i * 1.9) * 0.07, -3.2, 3.2);
       const y = THREE.MathUtils.clamp(0.24 + Math.sin(lane) * radius * 0.5 + Math.cos(elapsed * 0.23 + i * 1.5) * 0.05, -0.85, 1.45);
       const z = THREE.MathUtils.lerp(zFront, Z_BACK, depthT);
-      const wideFit = Math.min(1, MAX_WIDE / item.aspect);
+      // Black bars cut away: the layer takes the shape of the real picture.
+      const cw = Math.max(0.3, item.crop.z - item.crop.x), ch = Math.max(0.3, item.crop.w - item.crop.y);
+      const aspect = item.aspect * (cw / ch);
+      const wideFit = Math.min(1, MAX_WIDE / aspect);
       const height = THREE.MathUtils.lerp(1.5, 0.72, Math.pow(depthT, 0.85)) * this.frameScale * wideFit;
       const placed = placeMedia({ x, y, z, scale: height }, placement);
       const span = 1 + 2 * LAYER_PAD;
-      const width = placed.width * item.aspect;
+      const width = placed.width * aspect;
       mesh.position.set(placed.x, placed.y, placed.z);
       mesh.rotation.set(0, -placed.x * 0.14 * (1 - depthT), placed.rotation + (hash(slot.segmentId) - 0.5) * 0.1 * (1 - depthT));
       mesh.scale.set(width * span, placed.height * span, 1);
@@ -569,11 +642,20 @@ export class MediaDepthQueue {
       if (item.kind === 'demo') this.drawDemo(this.demos[item.index]!, item.index, elapsed);
       else if (item.kind === 'video' && sampleNow) {
         const c = this.clips[item.index];
-        if (c && c.video.readyState >= 2) c.color.lerp(sampleImageInfo(c.video, this.sampleCtx).color, 0.6);
+        if (c && c.video.readyState >= 2) {
+          const info = sampleImageInfo(c.video, this.sampleCtx);
+          c.color.lerp(info.color, 0.6);
+          // The colours around the layer follow the video as it plays.
+          info.quad.forEach((q, k) => c.quad[k]!.lerp(q, 0.5));
+          // Bars are looked for over the first seconds of play (every second sample), then left alone.
+          if (c.barChecks < 24 && (c.barChecks++ & 1) === 0) this.checkVideoBars(c);
+        }
       }
 
       const u = mesh.material.uniforms;
       u.uTex!.value = item.texture;
+      (u.uCrop!.value as THREE.Vector4).copy(item.crop);
+      (u.uText!.value as THREE.Vector4).copy(item.textLayout);
       u.uIsVideo!.value = item.isVideo ? 1 : 0;
       u.uHasAlpha!.value = item.hasAlpha ? 1 : 0;
       u.uAspect!.value = width / Math.max(0.001, placed.height);
@@ -587,6 +669,7 @@ export class MediaDepthQueue {
       // 3D smoke puffs share the layer's texture, so their colour is the media's own at each edge.
       const su = slot.smoke.material.uniforms;
       su.uTex!.value = item.texture;
+      (su.uCrop!.value as THREE.Vector4).copy(item.crop);
       su.uIsVideo!.value = item.isVideo ? 1 : 0;
       su.uHasAlpha!.value = item.hasAlpha ? 1 : 0;
       su.uColor!.value.copy(item.color);
@@ -594,7 +677,8 @@ export class MediaDepthQueue {
       su.uTime!.value = elapsed;
       su.uProgress!.value = p;
       su.uVisibility!.value = visibility;
-      su.uAmount!.value = this.smokeBlend;
+      // Lighter puffs than before: the room particles now carry much of the smoky edge.
+      su.uAmount!.value = this.smokeBlend * 0.6;
       su.uSeed!.value = hash(slot.segmentId + this.sessionSeed + 3);
       slot.smoke.visible = this.smokeBlend > 0.02;
       slot.smoke.renderOrder = mesh.renderOrder;
@@ -617,6 +701,37 @@ export class MediaDepthQueue {
     if (this.activeCount && [...offscreen].join() !== [...this.offscreen].join()) { this.offscreen = offscreen; this.syncPlayback(); }
 
     this.updateVideoAudio();
+  }
+
+  private checkVideoBars(c: ClipResource): void {
+    if (c.video.readyState < 2) return;
+    c.bars = mergeCrop(c.bars, detectBars(c.video));
+    if (c.bars) c.crop.set(...c.bars);
+  }
+
+  /** Every flying layer slot this frame (fixed order, so particles stay with their layer), for the room particles. */
+  layerFrames(out: LayerFrame[] = []): LayerFrame[] {
+    const span = 1 + 2 * LAYER_PAD;
+    const n = Math.min(this.activeCount, this.slots.length);
+    out.length = n;
+    for (let i = 0; i < n; i++) {
+      const slot = this.slots[i]!;
+      const f = out[i] ?? (out[i] = { position: new THREE.Vector3(), halfW: 0.5, halfH: 0.5, strength: 0, progress: 0, visibility: 0, color: new THREE.Color(), quad: [] });
+      const p = slot.progress;
+      const shown = slot.mesh.visible && !!slot.item;
+      if (shown) {
+        slot.mesh.getWorldPosition(f.position);
+        slot.mesh.getWorldScale(scratchScale);
+        f.halfW = scratchScale.x / span / 2;
+        f.halfH = scratchScale.y / span / 2;
+        f.color = slot.item!.color;
+        f.quad = slot.item!.quad;
+      }
+      f.progress = p;
+      f.visibility = shown ? this.visibility : 0;
+      f.strength = shown ? this.visibility * THREE.MathUtils.smoothstep(p, 0.03, 0.22) * (1 - THREE.MathUtils.smoothstep(p, 0.74, 0.95)) : 0;
+    }
+    return out;
   }
 
   /** The nearest visible layer behind this one (further from the viewer), or null for the deepest. */
@@ -675,6 +790,7 @@ export class MediaDepthQueue {
       echo.visible = emerge > 0.01;
       const e = echo.material.uniforms;
       for (const key of ['uTex', 'uIsVideo', 'uHasAlpha', 'uAspect', 'uTime', 'uProgress', 'uSmokeBlend', 'uEntrance'] as const) e[key]!.value = u[key]!.value;
+      (e.uCrop!.value as THREE.Vector4).copy(u.uCrop!.value as THREE.Vector4);
       e.uSeed!.value = (u.uSeed!.value as number) + n * 1.31;
       e.uVisibility!.value = visibility * emerge;
       // Strong near the layer, fading as it nears the next one, so the trail hands over smoothly.

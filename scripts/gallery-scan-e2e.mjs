@@ -173,6 +173,10 @@ try {
   await click('Use camera');
   await status('Ready to experience', 120000);
   assert.equal(await disabled(), false);
+  // The camera only opened because at least 80% of the picture's parts matched the saved picture.
+  const cameraMatch = Number(await page.$eval('.lpv-scan-meter', (el) => el.dataset.match));
+  console.log(`camera part-by-part match: ${(cameraMatch * 100).toFixed(0)}%`);
+  assert(cameraMatch >= 0.8, 'A camera scan opens only at 80% match or more');
   assert.equal(await page.$('.lpv-scan-video'), null);
   await click('Close');
   assert(await page.evaluate(() => window.galleryCanvas === document.querySelector('.lpv-canvas-host canvas')));

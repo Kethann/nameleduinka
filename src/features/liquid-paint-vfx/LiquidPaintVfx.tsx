@@ -490,7 +490,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         aspect: targetSource.current?.aspect, settings: { ...settings },
         defaultMode,
         clips: [...videoClipsRef.current], photos: [...photoFramesRef.current],
-        texts: textLayersRef.current.map(({ text, style, color }) => ({ text, style, color })),
+        texts: textLayersRef.current.map(({ text, style, color, reveal }) => ({ text, style, color, reveal: reveal ?? 'write' })),
         decor: [...decorFramesRef.current],
       }, (p) => setSaveMessage(`Preparing scan picture… ${Math.round(p)}%`));
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));

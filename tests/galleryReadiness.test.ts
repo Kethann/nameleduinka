@@ -72,7 +72,7 @@ describe('gallery experience readiness', () => {
     const result = await prepareGalleryExperience(stills, new AbortController().signal);
     expect(video.load).not.toHaveBeenCalled();
     expect(result.clips).toEqual([]); expect(result.photos).toHaveLength(1);
-    expect(result.texts).toEqual([{ text: 'Happy birthday', style: 'title', color: '#ffffff' }]);
+    expect(result.texts).toEqual([{ text: 'Happy birthday', style: 'title', reveal: 'write', color: '#ffffff' }]);
     result.release();
   });
   it('rejects missing media and releases the already downloaded picture', async () => {

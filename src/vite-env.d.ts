@@ -28,6 +28,7 @@ declare module 'mind-ar/dist/mindar-image.prod.js' {
     stopProcessVideo(): void;
     dispose(): void;
     getProjectionMatrix(): number[];
+    getWorldMatrix(modelViewTransform: number[][], targetIndex: number): number[];
   }
   export class Compiler {
     compileImageTargets(

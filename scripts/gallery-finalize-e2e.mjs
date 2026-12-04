@@ -182,7 +182,7 @@ try {
   console.log('PASS: text layers can be added and layers reordered from the handle');
   await click('Finalize experience'); await saved();
   const first = (await readDrafts())[0];
-  assert.deepEqual(first.poster.gallery.texts, [{ text: 'Every story starts here', style: 'title', color: '#ffffff' }]);
+  assert.deepEqual(first.poster.gallery.texts, [{ text: 'Every story starts here', style: 'title', reveal: 'write', color: '#ffffff' }]);
   assert.deepEqual(first.poster.gallery.settings.layerOrder, ['text:0', 'video:0', 'photo:0']);
   assert.equal(first.poster.title, 'A finalized memory');
   assert.equal(first.poster.gallery.settings.targetVideo, true);

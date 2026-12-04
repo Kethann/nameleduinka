@@ -71,6 +71,7 @@ export function VfxDirectorPanel({
   const [draftText, setDraftText] = useState('');
   const [textStyle, setTextStyle] = useState<GalleryText['style']>('title');
   const [textColor, setTextColor] = useState('#ffffff');
+  const [textReveal, setTextReveal] = useState<GalleryText['reveal']>('write');
 
   // Layers are listed in play order; drag a row's handle (or use arrow keys on it) to reorder.
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
@@ -125,7 +126,7 @@ export function VfxDirectorPanel({
   const addText = () => {
     const text = draftText.trim();
     if (!text) return;
-    onAddText({ text, style: textStyle, color: textColor });
+    onAddText({ text, style: textStyle, color: textColor, reveal: textReveal });
     setDraftText(''); setComposer(false);
   };
 
@@ -264,11 +265,18 @@ export function VfxDirectorPanel({
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addText(); } }}
                 placeholder="A line, a name, a date…" value={draftText} onChange={(e) => setDraftText(e.target.value)} />
               <div className="lpv-chip-row" aria-label="Text style">
-                {([['title', 'Bold title'], ['typewriter', 'Typewriter'], ['cinema', 'Film overlay']] as const).map(([id, label]) => (
+                {([['title', 'Bold title'], ['handwritten', 'Handwritten'], ['typewriter', 'Typewriter'], ['cinema', 'Film overlay'], ['neon', 'Neon']] as const).map(([id, label]) => (
                   <button key={id} type="button" className={`lpv-chip ${textStyle === id ? 'active' : ''}`} aria-pressed={textStyle === id}
                     onClick={() => setTextStyle(id)}>{label}</button>
                 ))}
                 <label className="lpv-colour"><input type="color" aria-label="Text colour" value={textColor} onChange={(e) => setTextColor(e.target.value)} />Colour</label>
+              </div>
+              <div className="lpv-field-label">Appears</div>
+              <div className="lpv-chip-row" role="group" aria-label="How the text appears">
+                {([['write', 'Written in'], ['type', 'Typed'], ['fade', 'Fades in']] as const).map(([id, label]) => (
+                  <button key={id} type="button" className={`lpv-chip ${textReveal === id ? 'active' : ''}`} aria-pressed={textReveal === id}
+                    onClick={() => setTextReveal(id)}>{label}</button>
+                ))}
               </div>
               <button type="button" className="lpv-btn-wide primary" disabled={!draftText.trim()} onClick={addText}>Add text layer</button>
             </div>}
@@ -340,7 +348,7 @@ export function VfxDirectorPanel({
                 </>}
                 {([
                   ['x', 'Layer left / right', -3, 3, 0.05], ['y', 'Layer up / down', -2, 2, 0.05],
-                  ['z', 'Layer depth', -2, 2, 0.05], ['scale', 'Layer size', 0.2, 2, 0.05], ['rotation', 'Layer rotation', -180, 180, 1],
+                  ['z', 'Layer depth (right = closer)', -2, 4, 0.05], ['scale', 'Layer size', 0.2, 2, 0.05], ['rotation', 'Layer rotation', -180, 180, 1],
                 ] as const).map(([key, label, min, max, step]) => <SliderField key={`${selected.key}:${key}`} label={label}
                   value={placement[key]} min={min} max={max} step={step} onChange={(value) => updatePlacement({ [key]: value })} />)}
                 <details className="lpv-advanced lpv-stretch">
@@ -380,6 +388,11 @@ export function VfxDirectorPanel({
                 onChange={(value) => onChangeSettings({ smokeBlend: value })} />
               <small className="lpv-hint">Edge smoke takes its colour from each layer, side by side.</small>
             </>}
+            <label className="lpv-check"><input type="checkbox" checked={settings.effectSound ?? true}
+              onChange={(e) => onChangeSettings({ effectSound: e.target.checked })} /><span>Effect sound (ambient and whooshes)</span></label>
+            <SliderField label="Room particles" value={settings.roomParticles ?? 0.7} min={0} max={1} step={0.01}
+              onChange={(v) => onChangeSettings({ roomParticles: v })} />
+            <small className="lpv-hint">Glowing specks around the room, in the colours of the layers. They gather on the layer edges and settle into the picture.</small>
             <SliderField label="Speed" value={settings.timelineSpeed} min={0.4} max={2.2} step={0.05}
               onChange={(v) => onChangeSettings({ timelineSpeed: v })} />
             <label className="lpv-check"><input type="checkbox" checked={settings.autoReturn}
@@ -434,7 +447,7 @@ export function VfxDirectorPanel({
                 <div className="lpv-field-label">All layers together</div>
                 <SliderField label="Floating media size" value={settings.frameScale} min={0.4} max={2.2} step={0.02} onChange={(v) => onChangeSettings({ frameScale: v })} />
                 <SliderField label="Floating media spacing" value={settings.frameSpread} min={0.15} max={2.0} step={0.02} onChange={(v) => onChangeSettings({ frameSpread: v })} />
-                <SliderField label="Floating media depth" value={settings.frameDepth} min={0.5} max={1.5} step={0.02} onChange={(v) => onChangeSettings({ frameDepth: v })} />
+                <SliderField label="Bring all layers closer" value={settings.frameDepth} min={0.5} max={2.5} step={0.02} onChange={(v) => onChangeSettings({ frameDepth: v })} />
               </div>
               <div className="lpv-advanced-group">
                 <div className="lpv-field-label">Smoke position and size</div>

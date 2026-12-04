@@ -21,7 +21,8 @@ const draft = (): Draft => ({
 describe('finalized gallery content', () => {
   it('accepts the cinematic film-overlay text style and defaults older text to the bold title', () => {
     expect(galleryTextSchema.parse({ id: 't1', text: 'Class of 2026', color: '#ffd9a0', style: 'cinema' }).style).toBe('cinema');
-    expect(galleryTextSchema.safeParse({ id: 't2', text: 'Hi', color: '#ffffff', style: 'neon' }).success).toBe(false);
+    expect(galleryTextSchema.parse({ id: 't2', text: 'Hi', color: '#ffffff', style: 'neon' }).reveal).toBe('write');
+    expect(galleryTextSchema.safeParse({ id: 't3', text: 'Hi', color: '#ffffff', style: 'glitter' }).success).toBe(false);
   });
 
   it('composes independent media positioning and framing without mutating the source', () => {
