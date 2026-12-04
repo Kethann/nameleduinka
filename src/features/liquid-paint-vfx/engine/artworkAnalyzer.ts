@@ -278,8 +278,12 @@ export function drawProceduralArtwork(canvas: HTMLCanvasElement, preset: Artwork
   }
 }
 
-/** Cover-fit an uploaded HTMLImageElement onto the 512x640 artwork canvas. */
-export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageElement, contain = false): void {
+/**
+ * Cover-fit an uploaded HTMLImageElement onto the 512x640 artwork canvas.
+ * Returns where the picture sits on the canvas in texture UV (x0, y0, x1, y1; y up), so the
+ * empty bars of a contain-fit can be made see-through in Camera view.
+ */
+export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageElement, contain = false): [number, number, number, number] {
   canvas.width = ART_WIDTH;
   canvas.height = ART_HEIGHT;
   const ctx = canvas.getContext('2d')!;
@@ -289,7 +293,8 @@ export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageEleme
     const width = img.naturalWidth * scale, height = img.naturalHeight * scale;
     ctx.fillStyle = '#17141b'; ctx.fillRect(0, 0, ART_WIDTH, ART_HEIGHT);
     ctx.drawImage(img, (ART_WIDTH - width) / 2, (ART_HEIGHT - height) / 2, width, height);
-    return;
+    const mx = (ART_WIDTH - width) / 2 / ART_WIDTH, my = (ART_HEIGHT - height) / 2 / ART_HEIGHT;
+    return [mx, my, 1 - mx, 1 - my];
   }
   const targetRatio = ART_WIDTH / ART_HEIGHT;
   let sx = 0;
@@ -305,6 +310,7 @@ export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageEleme
   }
   ctx.clearRect(0, 0, ART_WIDTH, ART_HEIGHT);
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, ART_WIDTH, ART_HEIGHT);
+  return [0, 0, 1, 1];
 }
 
 /**

@@ -6,6 +6,8 @@ export interface PreparedGalleryExperience {
   clips: { id: string; name: string; url: string; duration: number }[];
   photos: { id: string; name: string; url: string; image: HTMLImageElement }[];
   texts: GalleryText[];
+  /** Pictures hung in the room by the decoration. */
+  decor: { id: string; name: string; url: string; image: HTMLImageElement }[];
   /** Set by the scanner: the compiled scan targets and this picture's index, for live tracking in Camera view. */
   tracking?: { targets: ArrayBuffer; index: number };
 }
@@ -67,7 +69,12 @@ export async function prepareGalleryExperience(poster: Poster, signal: AbortSign
       const url = await fetchMedia(photo.src);
       photos.push({ id: `${poster.id}-photo-${index}`, name: photo.name, url, image: await decodeImage(url) });
     }
+    const decor = [];
+    for (const [index, item] of (poster.gallery?.decor ?? []).entries()) {
+      const url = await fetchMedia(item.src);
+      decor.push({ id: `${poster.id}-decor-${index}`, name: item.name, url, image: await decodeImage(url) });
+    }
     signal.throwIfAborted();
-    return { poster, image: imageUrl, clips, photos, texts: poster.gallery?.texts ?? [], release };
+    return { poster, image: imageUrl, clips, photos, texts: poster.gallery?.texts ?? [], decor, release };
   } catch (error) { release(); throw error; }
 }

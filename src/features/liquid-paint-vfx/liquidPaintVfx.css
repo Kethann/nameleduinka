@@ -1344,28 +1344,7 @@
 @keyframes lpvWordIn { from { opacity: 0.001; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .lpv-scan-word { animation: none; } }
 
-/* Scan glow: a liquid ring of colour flowing around the camera view while it looks for the picture.
-   Two layers of the same moving gradient: a crisp inner edge and a soft, blurred bloom that breathes. */
-@property --lpv-glow-a { syntax: '<angle>'; initial-value: 0deg; inherits: true; }
-@property --lpv-glow-w { syntax: '<length>'; initial-value: 3px; inherits: true; }
-.lpv-scan-glow {
-  position: absolute; inset: 0; z-index: 20; pointer-events: none; border-radius: inherit;
-  opacity: 0; transition: opacity 0.7s ease;
-  --lpv-glow: conic-gradient(from var(--lpv-glow-a), #8b5cf6, #e879f9, #38bdf8, #a78bfa, #f472b6, #60a5fa, #8b5cf6);
-}
-.lpv-scan-glow::before, .lpv-scan-glow::after {
-  content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--lpv-glow);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
-}
-.lpv-scan-glow::before { padding: var(--lpv-glow-w); }
-.lpv-scan-glow::after { padding: calc(var(--lpv-glow-w) * 4); filter: blur(10px); opacity: 0.6; }
-.lpv-scan-viewport.is-glowing .lpv-scan-glow { opacity: 1; animation: lpvGlowFlow 4.2s linear infinite, lpvGlowBreathe 2.6s ease-in-out infinite; }
-.lpv-scan-viewport.is-busy .lpv-scan-glow { animation-duration: 1.8s, 1.3s; }
-.lpv-scan-viewport.is-ready .lpv-scan-glow { opacity: 0; }
-@keyframes lpvGlowFlow { to { --lpv-glow-a: 360deg; } }
-@keyframes lpvGlowBreathe { 0%, 100% { --lpv-glow-w: 2.5px; } 50% { --lpv-glow-w: 5px; } }
-
+/* No coloured ring around the camera view: the owner found it distracting while scanning (2026-12-04). */
 .lpv-scan-progress { height: 4px; margin: 10px 2px 0; border-radius: 999px; background: rgba(200, 170, 255, 0.14); overflow: hidden; }
 .lpv-scan-progress[hidden] { display: none; }
 .lpv-scan-progress > span {
@@ -1376,7 +1355,6 @@
 @keyframes lpvProgressFlow { to { background-position: -200% 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .lpv-scan-viewport.is-glowing .lpv-scan-glow { animation: none; }
   .lpv-scan-progress > span { animation: none; }
 }
 
@@ -1510,5 +1488,17 @@
 .lpv-add-row-simple .lpv-add-main { background: #3a3550; border-color: rgba(155, 123, 255, 0.6); color: #fff; }
 .lpv-add-row-simple .lpv-add-main:not(:disabled):hover { background: #433d5e; }
 
-/* Cinema dimming in Camera view: the real surroundings darken while the layers play. */
-.lpv-live-camera { filter: brightness(calc(0.32 + 0.68 * var(--lpv-room-dim, 1))) saturate(calc(0.6 + 0.4 * var(--lpv-room-dim, 1))); }
+/* The real camera feed is never dimmed: dimming is for the 3D room only (owner, 2026-12-04). */
+
+/* Decorate the room: a tidy grid of one-click adds, same greys as the rest of the creator. */
+.lpv-decor-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin: 8px 0 10px; }
+.lpv-decor-add button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 8px;
+  border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.05);
+  color: inherit; font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.lpv-decor-add button:hover { background: rgba(255, 255, 255, 0.1); }
+.lpv-decor-add button:focus-visible { outline: 2px solid rgba(155, 123, 255, 0.8); outline-offset: 2px; }
+.lpv-decor .lpv-layer-list { margin-bottom: 8px; }
+.lpv-decor textarea { width: 100%; box-sizing: border-box; }

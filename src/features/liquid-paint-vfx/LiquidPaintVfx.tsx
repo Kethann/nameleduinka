@@ -9,7 +9,8 @@ import { CloudPublishing } from './components/CloudPublishing';
 import { EditHistory } from '../../content/editHistory';
 import { finalizeGallery } from '../../content/finalizeGallery';
 import { removeFromOrder } from '../../content/layerOrder';
-import type { GalleryText, GalleryViewMode } from '../../content/gallerySettings';
+import type { GalleryText, GalleryViewMode, RoomDecorKind } from '../../content/gallerySettings';
+import { newDecor } from '../../content/roomDecor';
 import { CameraScanOverlay } from './components/CameraScanOverlay';
 import { GalleryModeSwitch } from './components/GalleryModeSwitch';
 import { WelcomeArtwork } from './components/WelcomeArtwork';
@@ -94,6 +95,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const photoFramesRef = useRef<PhotoFrame[]>([]);
   const videoClipsRef = useRef<VideoClip[]>([]);
   const textLayersRef = useRef<TextLayer[]>([]);
+  // Pictures for the room decoration. Kept for the whole session so Undo can bring a removed item back;
+  // only the ones still in use are saved.
+  const decorFramesRef = useRef<PhotoFrame[]>([]);
   const experienceRef = useRef<PreparedGalleryExperience | null>(null);
   const view = useGalleryView(controllerRef);
   const [tracking, setTracking] = useState<{ targets: ArrayBuffer; index: number } | null>(null);
@@ -108,6 +112,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const [photoFrames, setPhotoFrames] = useState<PhotoFrame[]>([]);
   const [videoClips, setVideoClips] = useState<VideoClip[]>([]);
   const [textLayers, setTextLayers] = useState<TextLayer[]>([]);
+  const [decorFrames, setDecorFrames] = useState<PhotoFrame[]>([]);
+  /** Which room decoration is being edited, shared by the panel and the 3D view. */
+  const [decorSelected, setDecorSelected] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [draggingFile, setDraggingFile] = useState(false);
   const [scanning, setScanning] = useState(!creator);
@@ -174,6 +181,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         URL.revokeObjectURL(vc.url);
       }
       videoClipsRef.current = [];
+      for (const df of decorFramesRef.current) URL.revokeObjectURL(df.url);
+      decorFramesRef.current = [];
     };
   }, []);
 
@@ -187,6 +196,38 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     setSettings(merged);
     controllerRef.current?.updateSettings(next);
   }, [recordEdit]);
+
+  /** One click: a framed picture or a borderless PNG goes straight onto the wall. */
+  const handleAddDecorPicture = useCallback(async (file: File, kind: 'frame' | 'cutout') => {
+    try {
+      if (!file.type.startsWith('image/')) throw new Error('Choose a picture (PNG, JPG or WebP).');
+      const frame = await fileToPhotoFrame(file);
+      const images = [...decorFramesRef.current, frame];
+      decorFramesRef.current = images; setDecorFrames(images);
+      controllerRef.current?.setDecorImages(images);
+      const decor = editState.current.settings.roomDecor;
+      handleChangeSettings({ roomDecor: [...decor, newDecor(kind, decor, { image: images.length - 1 })] });
+      showToast(kind === 'frame' ? 'Framed picture added to the room' : 'Picture added to the wall');
+    } catch (error) { showToast(error instanceof Error ? error.message : 'Could not add that picture'); }
+  }, [handleChangeSettings, showToast]);
+  // Creator: decoration can be dragged, pinched and turned right in the 3D view.
+  useEffect(() => {
+    if (!creator) return;
+    const controller = controllerRef.current;
+    controller?.setDecorEditing({
+      onSelect: (index) => setDecorSelected(index),
+      onChange: (index, patch) => {
+        const decor = editState.current.settings.roomDecor;
+        if (!decor[index]) return;
+        handleChangeSettings({ roomDecor: decor.map((d, i) => (i === index ? { ...d, ...patch } : d)) });
+      },
+    });
+    return () => controller?.setDecorEditing(null);
+  }, [creator, handleChangeSettings]);
+  const handleAddDecor = useCallback((kind: Exclude<RoomDecorKind, 'frame' | 'cutout'>) => {
+    const decor = editState.current.settings.roomDecor;
+    handleChangeSettings({ roomDecor: [...decor, newDecor(kind, decor)] });
+  }, [handleChangeSettings]);
 
   const removePlacement = useCallback((key: 'videoPlacements' | 'photoPlacements' | 'textPlacements', index?: number) => {
     clearHistory();
@@ -406,10 +447,13 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     controller.setPhotoFrames(ready.photos);
     const texts = ready.texts.map((t, i) => ({ ...t, id: `text-${ready.poster.id}-${i}` }));
     controller.setTexts(texts);
+    controller.setDecorImages(ready.decor);
     await controller.loadArtworkFromUrl(ready.image);
     await controller.warmUp();
     for (const clip of videoClipsRef.current) URL.revokeObjectURL(clip.url);
     for (const photo of photoFramesRef.current) URL.revokeObjectURL(photo.url);
+    for (const picture of decorFramesRef.current) URL.revokeObjectURL(picture.url);
+    decorFramesRef.current = ready.decor; setDecorFrames(ready.decor);
     videoClipsRef.current = ready.clips; photoFramesRef.current = ready.photos;
     experienceRef.current?.release(); experienceRef.current = ready;
     setTracking(ready.tracking ?? null);
@@ -445,6 +489,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         defaultMode,
         clips: [...videoClipsRef.current], photos: [...photoFramesRef.current],
         texts: textLayersRef.current.map(({ text, style, color }) => ({ text, style, color })),
+        decor: [...decorFramesRef.current],
       }, (p) => setSaveMessage(`Preparing scan picture… ${Math.round(p)}%`));
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
       setProjectSelection(draft.id);
@@ -578,6 +623,11 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         onAddText={handleAddText}
         onRemoveText={handleRemoveText}
         onClearLayers={handleClearLayers}
+        onAddDecorPicture={(file, kind) => { void handleAddDecorPicture(file, kind); }}
+        onAddDecor={handleAddDecor}
+        decorPictures={decorFrames}
+        decorSelected={decorSelected}
+        onSelectDecor={setDecorSelected}
       >
         <section className="lpv-sec lpv-finalize" aria-label="Finalize experience">
           <h4><span className="lpv-step-no">4</span> Save</h4>

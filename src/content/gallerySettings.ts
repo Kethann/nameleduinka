@@ -14,6 +14,34 @@ export const LAYER_ENTRANCES = ['smoke', 'brush', 'fade', 'rise'] as const;
 export type LayerEntrance = typeof LAYER_ENTRANCES[number];
 export type MediaPlacement = z.infer<typeof mediaPlacementSchema>;
 export const DEFAULT_MEDIA_PLACEMENT: MediaPlacement = mediaPlacementSchema.parse({});
+
+/** Things the creator hangs or stands in the room. They stay put around the picture in Camera view too. */
+export const ROOM_DECOR_KINDS = ['frame', 'cutout', 'text', 'plant', 'lamp', 'shelf', 'neon'] as const;
+export type RoomDecorKind = typeof ROOM_DECOR_KINDS[number];
+/** Decor that shows an uploaded picture (stored in `gallery.decor`). */
+export const DECOR_WITH_IMAGE: readonly RoomDecorKind[] = ['frame', 'cutout'];
+export const ROOM_DECOR_TEXT_LENGTH = 80;
+export const roomDecorSchema = z.object({
+  kind: z.enum(ROOM_DECOR_KINDS),
+  /** Index into the gallery's decor pictures, for a frame or a borderless cut-out. */
+  image: z.number().int().min(0).max(9999).optional(),
+  text: z.string().max(ROOM_DECOR_TEXT_LENGTH).default(''),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#f4eadb'),
+  /** Frame finish for framed pictures; text style for wall text. */
+  frame: z.enum(['black', 'wood', 'gold', 'white']).default('black'),
+  font: z.enum(['serif', 'sans', 'script']).default('serif'),
+  wall: z.enum(['back', 'left', 'right']).default('back'),
+  /** Across the wall (-1 left edge .. 1 right edge, as you face it) and height (-1 floor .. 1 ceiling). */
+  x: range(-1, 1).default(0.6), y: range(-1, 1).default(0.1),
+  size: range(0.2, 3).default(1), rotation: range(-180, 180).default(0),
+  /** How a picture, PNG or text mixes with the wall: as is, printed into it, as light, or glowing. */
+  blend: z.enum(['normal', 'multiply', 'screen', 'glow']).default('normal'),
+  opacity: range(0.1, 1).default(1),
+  visible: z.boolean().default(true),
+});
+export const DECOR_BLENDS = ['normal', 'multiply', 'screen', 'glow'] as const;
+export type RoomDecor = z.infer<typeof roomDecorSchema>;
+export type RoomDecorWall = RoomDecor['wall'];
 /** Shared, serializable creator/viewer contract. No DOM or renderer state. */
 export const gallerySettingsSchema = z.object({
   targetVideo: z.boolean().default(false),
@@ -26,6 +54,8 @@ export const gallerySettingsSchema = z.object({
   textPlacements: z.array(mediaPlacementSchema).default([]),
   /** Play order of the flying layers, set by dragging in Creator. Missing layers follow in the default order. */
   layerOrder: z.array(z.string().regex(/^(video|photo|text):\d{1,4}$/)).default([]),
+  /** Room decoration: framed pictures, borderless cut-outs, wall text and objects. No count limit. */
+  roomDecor: z.array(roomDecorSchema).default([]),
   smokeEnabled: z.boolean().default(true),
   /** See-through "spirit" copies stepping out behind each picture/video layer. */
   spiritEchoes: z.boolean().default(true),

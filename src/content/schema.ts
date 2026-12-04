@@ -109,6 +109,8 @@ export const posterSchema = z.object({
     clips: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).default([]),
     photos: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).default([]),
     texts: z.array(galleryTextSchema).default([]),
+    /** Pictures used by the room decoration (frames and borderless cut-outs). */
+    decor: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).default([]),
   }).refine((g) => g.clips.length + g.photos.length + g.texts.length > 0,
     'Add at least one layer: a video, a picture or some text.').optional(),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'id: lowercase letters, digits and dashes'),
@@ -205,6 +207,7 @@ export function resolveManifest(m: Manifest, baseUrl: string): Manifest {
       gallery: p.gallery ? { ...p.gallery,
         clips: p.gallery.clips.map((m) => ({ ...m, src: r(m.src) })),
         photos: p.gallery.photos.map((m) => ({ ...m, src: r(m.src) })),
+        decor: p.gallery.decor.map((m) => ({ ...m, src: r(m.src) })),
       } : undefined,
       video: p.video ? { ...p.video, src: r(p.video.src) } : undefined,
       depth: p.depth ? { ...p.depth, src: r(p.depth.src) } : undefined,

@@ -3,7 +3,8 @@ import { controlValue } from '../../../content/controlValue';
 import { layerKey, moveItem, orderedLayers } from '../../../content/layerOrder';
 import { WALL_MESSAGE_LIMIT } from '../../../content/wallMessage';
 import {
-  DEFAULT_MEDIA_PLACEMENT, LAYER_ENTRANCES, TEXT_LAYER_LENGTH, type GalleryText, type LayerEntrance, type MediaPlacement,
+  DEFAULT_MEDIA_PLACEMENT, LAYER_ENTRANCES, ROOM_DECOR_TEXT_LENGTH, TEXT_LAYER_LENGTH, type GalleryText, type LayerEntrance, type MediaPlacement,
+  type RoomDecor, type RoomDecorKind,
 } from '../../../content/gallerySettings';
 import type { CameraPreset, ExtractionOrder, PaintFinish, PhotoFrame, TextLayer, VideoClip, VfxSettings, WallStyle } from '../types';
 import { DeviceStorageAlert } from './DeviceStorageAlert';
@@ -35,6 +36,12 @@ interface VfxDirectorPanelProps {
   onAddText: (text: GalleryText) => void;
   onRemoveText: (id: string) => void;
   onClearLayers: () => void;
+  /** Room decoration: pictures it uses (by index), and one-click adds. */
+  decorPictures?: PhotoFrame[];
+  onAddDecorPicture?: (file: File, kind: 'frame' | 'cutout') => void;
+  onAddDecor?: (kind: Exclude<RoomDecorKind, 'frame' | 'cutout'>) => void;
+  decorSelected?: number | null;
+  onSelectDecor?: (index: number | null) => void;
 }
 
 const ENTRANCE_LABEL: Record<LayerEntrance, string> = { smoke: 'Smoke', brush: 'Brush strokes', fade: 'Fade', rise: 'Rise' };
@@ -53,6 +60,7 @@ export function VfxDirectorPanel({
   children, busy, canUndo, onUndo, previewRevision = 0, onViewMessage, settings, hasTarget,
   photoFrames, videoClips, textLayers, onChangeSettings, onUploadArtwork, onAddVideos, onRemoveVideo,
   onAddPhotos, onRemovePhoto, onReplacePhoto, onReplaceVideo, onAddText, onRemoveText, onClearLayers,
+  decorPictures = [], onAddDecorPicture, onAddDecor, decorSelected = null, onSelectDecor,
 }: VfxDirectorPanelProps) {
   const [open, setOpen] = useState(true);
   // One step on screen at a time: Picture, Layers, Look, Save.
@@ -388,6 +396,10 @@ export function VfxDirectorPanel({
               </div>
             </>}
 
+            {isPicture && onAddDecorPicture && onAddDecor && <RoomDecorEditor decor={settings.roomDecor} pictures={decorPictures}
+              selected={decorSelected} onSelect={(index) => onSelectDecor?.(index)}
+              onChange={(roomDecor) => onChangeSettings({ roomDecor })} onAddPicture={onAddDecorPicture} onAdd={onAddDecor} />}
+
             {isPicture && <details className="lpv-fold" ref={openWhen(!!settings.wallMessage)}>
               <summary id="wall-message-heading">Write on the wall</summary>
               <label className="lpv-field-label" htmlFor="wall-message">Your message</label>
@@ -508,5 +520,103 @@ function SliderField({ label, value, min, max, step, onChange }: {
       <input type="range" aria-label={label} min={min} max={max} step={step} value={value}
           onChange={(e) => onChange(Number(e.target.value))} />
     </div>
+  );
+}
+
+const DECOR_LABEL: Record<RoomDecorKind, string> = {
+  frame: 'Framed picture', cutout: 'Picture on the wall', text: 'Wall text', plant: 'Plant', lamp: 'Wall lamp', shelf: 'Shelf', neon: 'Neon ring',
+};
+const DECOR_OBJECTS = [['plant', 'Plant'], ['lamp', 'Lamp'], ['shelf', 'Shelf'], ['neon', 'Neon']] as const;
+
+/** Decorate the room: one click adds, × removes. Items stay around the picture in Camera view too. */
+function RoomDecorEditor({ decor, pictures, selected, onSelect: setSelected, onChange, onAddPicture, onAdd }: {
+  decor: RoomDecor[]; pictures: PhotoFrame[]; selected: number | null; onSelect: (index: number | null) => void;
+  onChange: (next: RoomDecor[]) => void;
+  onAddPicture: (file: File, kind: 'frame' | 'cutout') => void;
+  onAdd: (kind: Exclude<RoomDecorKind, 'frame' | 'cutout'>) => void;
+}) {
+  const frameInput = useRef<HTMLInputElement>(null);
+  const cutoutInput = useRef<HTMLInputElement>(null);
+  const count = useRef(decor.length);
+  // A newly added item opens for editing straight away.
+  useEffect(() => {
+    if (decor.length > count.current) setSelected(decor.length - 1);
+    else if (selected !== null && selected >= decor.length) setSelected(null);
+    count.current = decor.length;
+  }, [decor.length, selected, setSelected]);
+  const item = selected === null ? undefined : decor[selected];
+  const update = (index: number, patch: Partial<RoomDecor>) => onChange(decor.map((d, i) => (i === index ? { ...d, ...patch } : d)));
+  const remove = (index: number) => { onChange(decor.filter((_, i) => i !== index)); setSelected(null); };
+  const nameOf = (d: RoomDecor) => (d.kind === 'text' ? d.text.trim() || 'Wall text'
+    : d.image !== undefined && pictures[d.image] ? pictures[d.image]!.name : DECOR_LABEL[d.kind]);
+  const pick = (kind: 'frame' | 'cutout') => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; e.target.value = '';
+    if (file) onAddPicture(file, kind);
+  };
+  const hasColour = item && ['text', 'lamp', 'neon', 'plant', 'shelf'].includes(item.kind);
+  return (
+    <details className="lpv-fold lpv-decor" ref={openWhen(decor.length > 0)}>
+      <summary>Decorate the room</summary>
+      <small className="lpv-hint">Hang pictures, PNGs, words and objects. Drag them in the view to move (even to another wall), pinch or scroll to resize, twist or Shift + scroll to turn. They stay around your picture in Camera view too.</small>
+      <input ref={frameInput} type="file" accept="image/*" hidden aria-label="Add a framed picture to the room" onChange={pick('frame')} />
+      <input ref={cutoutInput} type="file" accept="image/*" hidden aria-label="Add a picture straight on the wall" onChange={pick('cutout')} />
+      <div className="lpv-decor-add" role="group" aria-label="Add to the room">
+        <button type="button" onClick={() => frameInput.current?.click()}><Icon name="image" size={16} />Framed</button>
+        <button type="button" title="A PNG straight on the wall, no frame" onClick={() => cutoutInput.current?.click()}><Icon name="layers" size={16} />PNG</button>
+        <button type="button" onClick={() => onAdd('text')}><Icon name="text" size={16} />Text</button>
+        {DECOR_OBJECTS.map(([kind, label]) => <button key={kind} type="button" onClick={() => onAdd(kind)}><Icon name="plus" size={16} />{label}</button>)}
+      </div>
+      {decor.length > 0 && <ul className="lpv-layer-list" aria-label="Room decoration">
+        {decor.map((d, index) => {
+          const thumb = d.image !== undefined ? pictures[d.image]?.url : undefined;
+          return <li key={index} className={`lpv-layer-row${index === selected ? ' selected' : ''}${d.visible ? '' : ' hidden'}`}>
+            <button type="button" className="lpv-layer-pick" aria-pressed={index === selected} onClick={() => setSelected(index === selected ? null : index)}>
+              <span className="lpv-layer-icon" aria-hidden="true">{thumb ? <img src={thumb} alt="" /> : d.kind === 'text' ? 'T' : '◈'}</span>
+              <span className="lpv-layer-name"><b>{nameOf(d)}</b><small>{DECOR_LABEL[d.kind]} · {d.wall === 'back' ? 'back wall' : `${d.wall} wall`}{d.visible ? '' : ' · hidden'}</small></span>
+            </button>
+            <button type="button" className="lpv-layer-eye" aria-label={`${d.visible ? 'Hide' : 'Show'} ${nameOf(d)}`} title={d.visible ? 'Hide' : 'Show'}
+              onClick={() => update(index, { visible: !d.visible })}><Icon name={d.visible ? 'eye' : 'eyeOff'} size={16} /></button>
+            <button type="button" className="lpv-layer-del" aria-label={`Remove ${nameOf(d)} from the room`} title="Remove" onClick={() => remove(index)}><Icon name="close" size={15} /></button>
+          </li>;
+        })}
+      </ul>}
+      {item && selected !== null && <div className="lpv-layer-controls" aria-label={`Edit ${nameOf(item)}`}>
+        {item.kind === 'text' && <>
+          <label className="lpv-field-label" htmlFor="decor-text">Words on the wall</label>
+          <textarea id="decor-text" rows={2} maxLength={ROOM_DECOR_TEXT_LENGTH} value={item.text}
+            onChange={(e) => update(selected, { text: e.target.value })} />
+          <div className="lpv-chip-row" aria-label="Lettering">
+            {([['serif', 'Serif'], ['sans', 'Bold'], ['script', 'Handwritten']] as const).map(([id, label]) => (
+              <button key={id} type="button" className={`lpv-chip ${item.font === id ? 'active' : ''}`} aria-pressed={item.font === id}
+                onClick={() => update(selected, { font: id })}>{label}</button>))}
+          </div>
+        </>}
+        <div className="lpv-chip-row" aria-label="Which wall">
+          {([['back', 'Back wall'], ['left', 'Left wall'], ['right', 'Right wall']] as const).map(([id, label]) => (
+            <button key={id} type="button" className={`lpv-chip ${item.wall === id ? 'active' : ''}`} aria-pressed={item.wall === id}
+              onClick={() => update(selected, { wall: id })}>{label}</button>))}
+        </div>
+        <SliderField key={`${selected}:x`} label="Across the wall" value={item.x} min={-1} max={1} step={0.01} onChange={(x) => update(selected, { x })} />
+        {item.kind !== 'plant' && <SliderField key={`${selected}:y`} label="Height on the wall" value={item.y} min={-1} max={1} step={0.01} onChange={(y) => update(selected, { y })} />}
+        <SliderField key={`${selected}:size`} label="Decor size" value={item.size} min={0.2} max={3} step={0.05} onChange={(size) => update(selected, { size })} />
+        <SliderField key={`${selected}:rot`} label="Decor turn" value={item.rotation} min={-180} max={180} step={1} onChange={(rotation) => update(selected, { rotation })} />
+        {(item.kind === 'frame' || item.kind === 'shelf') && <div className="lpv-chip-row" aria-label="Finish">
+          {([['black', 'Black'], ['wood', 'Wood'], ['gold', 'Gold'], ['white', 'White']] as const).map(([id, label]) => (
+            <button key={id} type="button" className={`lpv-chip ${item.frame === id ? 'active' : ''}`} aria-pressed={item.frame === id}
+              onClick={() => update(selected, { frame: id })}>{label}</button>))}
+        </div>}
+        {(item.kind === 'frame' || item.kind === 'cutout' || item.kind === 'text') && <>
+          <div className="lpv-field-label">Blend with the wall</div>
+          <div className="lpv-chip-row" aria-label="Blend">
+            {([['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['glow', 'Glow']] as const).map(([id, label]) => (
+              <button key={id} type="button" className={`lpv-chip ${item.blend === id ? 'active' : ''}`} aria-pressed={item.blend === id}
+                onClick={() => update(selected, { blend: id })}>{label}</button>))}
+          </div>
+          <SliderField key={`${selected}:opacity`} label="Decor opacity" value={item.opacity} min={0.1} max={1} step={0.01} onChange={(opacity) => update(selected, { opacity })} />
+        </>}
+        {hasColour && <label className="lpv-colour"><input type="color" aria-label="Decor colour" value={item.color}
+          onChange={(e) => update(selected, { color: e.target.value })} />Colour</label>}
+      </div>}
+    </details>
   );
 }

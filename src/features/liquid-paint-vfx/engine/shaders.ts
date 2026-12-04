@@ -41,6 +41,7 @@ export function createCanvasShaderMaterial(
     uniforms: {
       uHide: { value: 0 }, // 0 picture shown, 1 hidden while the layers play
       uHiddenAlpha: { value: 1 }, // Hand view: dark empty canvas. Camera view: see the real object through it.
+      uArtRect: { value: new THREE.Vector4(0, 0, 1, 1) }, // where the picture sits on the canvas (UV); outside it are empty bars
       uAbsorbTint: { value: new THREE.Color(1, 1, 1) },
       uLinen: { value: linenTex },
       uArt: { value: artTex },
@@ -77,6 +78,7 @@ export function createCanvasShaderMaterial(
       uniform float uTime;
       uniform float uHide;
       uniform float uHiddenAlpha;
+      uniform vec4 uArtRect;
       uniform vec3 uAbsorbTint;
       varying vec2 vUv;
 
@@ -136,7 +138,10 @@ export function createCanvasShaderMaterial(
           col = mix(col, uAbsorbTint * (0.6 + 0.6 * fbm4(vUv * 9.0 - uTime * 0.1)), front * 0.55);
           col = mix(linen * 0.06, col, shown);
         }
-        gl_FragColor = vec4(col, mix(uHiddenAlpha, 1.0, shown));
+        // Camera view: the empty bars beside a contain-fit picture are see-through, never a dark border over the real world.
+        float inArt = step(uArtRect.x, vUv.x) * step(vUv.x, uArtRect.z) * step(uArtRect.y, vUv.y) * step(vUv.y, uArtRect.w);
+        float bars = (1.0 - inArt) * (1.0 - uHiddenAlpha);
+        gl_FragColor = vec4(col, mix(uHiddenAlpha, 1.0, shown) * (1.0 - bars));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

@@ -71,6 +71,14 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 
 ## Status (update me)
 
+**Room decoration, blend modes, Camera view without frame or dim, no scan ring (2026-12-04):**
+- **Decorate the room** (Look step, `RoomDecorEditor`): framed pictures (black, wood, gold or white finish), PNGs straight on the wall with no border, wall text (serif, bold or handwritten) and objects (plant, wall lamp, shelf, neon ring). One click adds (first free spot beside the picture, `newDecor`), × removes, and the eye hides. No count limit. Data: `settings.roomDecor` (`roomDecorSchema`) plus pictures in `gallery.decor`, saved, published and gifted like photos (`posterPaths`, `referencedPaths`, `draftsToManifest`, `exportPack`). Only the pictures in use are saved (`compactDecor`), so Undo can restore a removed item during the session.
+- **Direct editing in 3D** (creator only, `setDecorEditing`): drag an item to move it, even onto another wall (raycast on the wall planes, `decorFromPoint`). Pinch to resize and twist to turn; on a mouse, scroll resizes and Shift + scroll turns. Picking an item in 3D selects it in the panel. Orbit is paused while an item is held.
+- **Blend modes:** for pictures, PNGs and text: Normal, Multiply, Screen and Glow, plus opacity (premultiplied GPU blending).
+- **Engine:** `engine/roomDecor.ts` (`RoomDecorLayer`) lives in the three.js scene (VR-ready), so items stay around the picture in Camera view; hidden for objects. Textures are downscaled to 2048 px (1024 on low tier) for phones and tablets.
+- **Camera view:** no 3D frame or mat, and the empty letterbox bars are see-through (`uArtRect`). Room dimming applies only to the 3D Hand room; the camera feed and its lighting are never dimmed.
+- **Scan:** the coloured ring around the camera view is removed (it was distracting); the smooth progress bar stays.
+
 **Cinematic dim room, layer depth, ink clouds and film-overlay text (2026-12-04):**
 - **Dim room:** While layers play, the room light drops (`scene.environmentIntensity` follows `roomDimFactor`) and the live camera feed darkens through `--lpv-room-dim`, so the eye goes to the layer frames.
 - **Layer depth:** Back layers get a soft 5-tap depth-of-field blur and fade to 45%; echoes are always slightly soft. The echo colour split is a little stronger (0.0085), still soft and edge-weighted, with no row slicing.
@@ -454,3 +462,9 @@ All entries are from 2026-12-01.
 | (2026-12-04) Smooth scan progress with a liquid glow like Visual Intelligence | Easing progress bar and a flowing gradient ring around the camera view (own design). |
 | (2026-12-04) Cinematic look: soft colour glitch on echoes, layer depth, overlay texts, ink clouds behind PNG characters, dim background | Dim room light and camera feed while playing; depth blur and fade on back layers; stronger but soft echo split; ink blots behind cut-outs; new "Film overlay" serif text style. |
 | (2026-12-04) The app will become VR later; build everything now so there are no function issues then | Recorded as a standing rule: core visuals stay in the three.js scene so WebXR can reuse them. |
+| (2026-12-04) Remove the coloured line border on the scan frame; it disturbs scanning | Ring removed; progress bar kept. |
+| (2026-12-04) Hand mode: customise the 3D room: frames, PNGs on the wall without a border, text, decorations; also present in Camera surroundings | Room decor feature (see Status). Items are placed relative to the picture, so Camera view shows them around the real picture. |
+| (2026-12-04) Place decor anywhere by dragging, resizing and rotating; blend effects | Drag (across walls), pinch/scroll resize, twist/Shift+scroll rotate; Normal/Multiply/Screen/Glow and opacity. |
+| (2026-12-04) Dim only in the 3D room while playing, not in Camera | Camera feed filter removed; dim factor stays 1 in Camera view. |
+| (2026-12-04) Camera view: remove the black border blocking the real view | 3D frame hidden in Camera view; letterbox bars transparent. |
+| (2026-12-04) Work on all devices, with quality depending on the device; tablets/iPads optimised | Existing tiering (perfTier, DPR) kept; decor textures capped per tier; creator layout e2e covers phone, tablet and desktop sizes. |

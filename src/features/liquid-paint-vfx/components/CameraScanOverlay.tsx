@@ -392,7 +392,6 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
   const [progressFloor, progressCreep] = ({ loading: [0.04, 0.16], idle: [0, 0], scanning: [0.18, 0.5], matching: [0.55, 0.72],
     preparing: [0.75, 0.94], ready: [1, 1], opening: [1, 1], error: [0, 0] } as Record<Stage, [number, number]>)[stage];
   const progress = useSmoothProgress(progressFloor, progressCreep);
-  const glowing = stage === 'scanning' || stage === 'matching' || stage === 'preparing' || stage === 'loading';
   const loadingNow = stage === 'loading' || stage === 'matching' || stage === 'preparing' || stage === 'opening';
   useEffect(() => {
     if (!loadingNow) { setWord(''); return; }
@@ -482,9 +481,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
           )}
         </div>
 
-        <div className={`lpv-scan-viewport${glowing ? ' is-glowing' : ''}${stage === 'matching' || stage === 'preparing' ? ' is-busy' : ''}${stage === 'ready' ? ' is-ready' : ''}`}>
+        <div className={`lpv-scan-viewport${stage === 'ready' ? ' is-ready' : ''}`}>
           <div ref={host} className="lpv-scan-feed" />
-          <div className="lpv-scan-glow" aria-hidden="true" />
           {preview ? (
             <div className="lpv-scan-aligned-frame">
               <img className="lpv-scan-picture" src={preview} alt={`Matched picture: ${title}`} />

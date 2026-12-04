@@ -62,7 +62,7 @@ export const DEFAULT_VFX_SETTINGS: VfxSettings = {
   targetVideo: false,
   display: 'picture',
   artworkPlacement: { ...DEFAULT_MEDIA_PLACEMENT },
-  videoPlacements: [], photoPlacements: [], textPlacements: [], layerOrder: [],
+  videoPlacements: [], photoPlacements: [], textPlacements: [], layerOrder: [], roomDecor: [],
   smokeEnabled: true, spiritEchoes: true, smokeX: 0, smokeY: 0, smokeZ: 0,
   wallMessage: '',
   messageSide: 'left',

@@ -5,6 +5,7 @@ import { draftProblems, draftsToManifest, getDraft, saveDraft, type Draft } from
 import { prepareGalleryExperience } from './prepareGalleryExperience';
 import type { GallerySettings, GalleryText, GalleryViewMode } from './gallerySettings';
 import { posterSchema } from './schema';
+import { compactDecor } from './roomDecor';
 import { compileTarget } from './targets';
 
 interface Media { url: string; name: string }
@@ -18,6 +19,8 @@ export interface GallerySnapshot {
   clips: Media[];
   photos: Media[];
   texts: GalleryText[];
+  /** Pictures the room decoration may use; only the ones in use are saved. */
+  decor?: Media[];
 }
 
 /** Compile and save an independent, scanner-ready experience; never partially save. */
@@ -54,11 +57,14 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   };
   const clips = await copy(snapshot.clips, 'clip');
   const photos = await copy(snapshot.photos, 'photo');
+  const room = compactDecor(snapshot.settings.roomDecor ?? [], snapshot.decor ?? []);
+  const decor = await copy(room.images, 'decor');
+  const settings = { ...snapshot.settings, roomDecor: room.decor };
   const poster = posterSchema.parse({
     id, title: snapshot.title.trim(), image: imagePath, aspect: snapshot.aspect ?? 1.25,
     // The first clip doubles as the legacy AR video; picture/text-only galleries have none.
     video: clips[0] ? { src: clips[0].src } : undefined,
-    gallery: { settings: snapshot.settings, defaultMode: snapshot.defaultMode, mode: 'mixed', clips, photos, texts: snapshot.texts },
+    gallery: { settings, defaultMode: snapshot.defaultMode, mode: 'mixed', clips, photos, texts: snapshot.texts, decor },
   });
   const { data } = await compileTarget(snapshot.artwork, progress);
   const draft: Draft = { id, poster, files, target: data, updatedAt: Date.now() };

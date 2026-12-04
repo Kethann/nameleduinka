@@ -238,11 +238,36 @@ try {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, 'A corrected memory');
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  // Decorate the room: a framed picture, a borderless PNG, wall text and objects; one click adds, × removes.
+  await revealClick(page, '.lpv-step-nav button::-p-text(Look)');
+  await page.$eval('.lpv-decor', (el) => { el.open = true; });
+  const decorCount = () => page.$eval('[data-decor-count]', (el) => Number(el.dataset.decorCount));
+  await input('Add a framed picture to the room', 'public/demo/photo/picture.jpg');
+  await input('Add a picture straight on the wall', 'public/content/ember-night/star.png');
+  for (const label of ['Text', 'Plant', 'Lamp', 'Neon']) await revealClick(page, `.lpv-decor-add button::-p-text(${label})`);
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="Room decoration"] li').length === 6);
+  await page.waitForFunction(() => document.querySelector('[data-decor-count]')?.dataset.decorCount === '6');
+  // The newest item (Neon) opens for editing; move it to the left wall.
+  await revealClick(page, '[aria-label="Which wall"] button::-p-text(Left wall)');
+  await setSlider('Decor size', 1.4);
+  await revealClick(page, 'button[aria-label="Remove Wall lamp from the room"]');
+  await page.waitForFunction(() => document.querySelector('[data-decor-count]')?.dataset.decorCount === '5');
+  assert.equal(await decorCount(), 5);
+  await page.$eval('.lpv-decor', (el) => el.scrollIntoView());
+  await page.waitForSelector('.lpv-toast', { hidden: true });
+  await page.screenshot({ path: '.e2e/room-decor-creator-phone.png' });
   await click('Finalize experience'); await saved();
   assert.equal((await readDrafts()).length, 1, 'Corrections must update the saved experience, not duplicate it');
   assert.equal((await readDrafts())[0].poster.gallery.settings.wallMessage, 'A corrected memory');
   assert.equal((await readDrafts())[0].poster.gallery.settings.photoPlacements[0].x, 0.6);
   assert((await readDrafts())[0].sizes.includes(fs.statSync('public/demo/photo/picture.jpg').size), 'The replaced picture is what gets saved');
+  const decorSaved = (await readDrafts())[0];
+  assert.deepEqual(decorSaved.poster.gallery.settings.roomDecor.map((d) => [d.kind, d.image ?? null, d.wall]),
+    [['frame', 0, 'back'], ['cutout', 1, 'back'], ['text', null, 'back'], ['plant', null, 'back'], ['neon', null, 'left']]);
+  assert.equal(decorSaved.poster.gallery.settings.roomDecor[4].size, 1.4);
+  assert.equal(decorSaved.poster.gallery.decor.length, 2);
+  for (const item of decorSaved.poster.gallery.decor) assert(decorSaved.files.includes(item.src), 'Every decor picture is saved with the project');
+  console.log('PASS: room decoration (framed picture, PNG, text, objects) adds in one click, removes with ×, and saves with its pictures');
   console.log('PASS: individual artwork/video/photo transforms and smoke settings save/reopen; reset and layer removal preserve the remaining placements');
   await page.click('[aria-label="Pause timeline"]');
   await page.$eval('[aria-label="Timeline scrubber"]', (el) => {

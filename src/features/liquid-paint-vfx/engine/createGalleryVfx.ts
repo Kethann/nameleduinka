@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { perfTier, pixelRatio } from '../../../lib/device';
-import type { GalleryText, GalleryViewMode } from '../../../content/gallerySettings';
+import type { GalleryText, GalleryViewMode, RoomDecor } from '../../../content/gallerySettings';
+import { decorFromPoint } from '../../../content/roomDecor';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   CameraPreset,
@@ -24,6 +25,7 @@ import { MediaDepthQueue } from './mediaQueue';
 import { deviceQuaternion, screenAngle } from '../../../room/orientation';
 import { cameraNearLimit, levelMap, OneEuroVec3, poseMap, tiltDegrees } from './sensorFusion';
 import { WallMessage } from './wallMessage';
+import { RoomDecorLayer } from './roomDecor';
 import { cameraFromPoster, liveFeedFov } from './posterPose';
 import {
   createCanvasShaderMaterial,
@@ -203,6 +205,13 @@ function createLinenTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export interface DecorEditHandlers {
+  /** A gesture finished: save the item's new wall, spot, size or turn. */
+  onChange: (index: number, patch: Partial<RoomDecor>) => void;
+  /** The item under the finger was picked up. */
+  onSelect: (index: number) => void;
+}
+
 export interface GalleryVfxController {
   setViewMode: (mode: GalleryViewMode) => void;
   /** Camera view: the live <video> shown behind the scene, used to match its field of view. */
@@ -220,6 +229,10 @@ export interface GalleryVfxController {
   setVideoClips: (clips: VideoClip[]) => Promise<void>;
   setPhotoFrames: (frames: PhotoFrame[]) => void;
   setTexts: (texts: GalleryText[]) => void;
+  /** Pictures used by the room decoration (frames and borderless cut-outs), by index. */
+  setDecorImages: (frames: PhotoFrame[]) => void;
+  /** Creator only: lets decoration be dragged, pinched and turned in the 3D view. Null turns it off. */
+  setDecorEditing: (handlers: DecorEditHandlers | null) => void;
   useDemoReel: () => void;
   setPlaying: (playing: boolean) => void;
   /** Start the experience again from the beginning, playing, with videos rewound. */
@@ -347,6 +360,153 @@ export function createGalleryVfx(
   roomGroup.add(backWall);
   const wallMessage = new WallMessage(settings);
   scene.add(wallMessage.mesh);
+  // The creator's decoration lives in the scene (not the room group), so it stays around the picture in Camera view too.
+  // Sharper on strong devices, lighter on phones and older tablets.
+  const roomDecor = new RoomDecorLayer(LOW_TIER ? 2 : Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+    Math.min(LOW_TIER ? 1024 : 2048, renderer.capabilities.maxTextureSize));
+  scene.add(roomDecor.group);
+  roomDecor.setDecor(settings.roomDecor ?? []);
+  const syncDecorCount = () => { container.dataset.decorCount = String(roomDecor.count); };
+  syncDecorCount();
+
+  // ---- Creator: drag, pinch-resize and twist-rotate decoration right in the 3D view ----
+  let decorEdit: DecorEditHandlers | null = null;
+  const decorRay = new THREE.Raycaster();
+  const decorPointers = new Map<number, { x: number; y: number }>();
+  const WALL_PLANES: Record<RoomDecor['wall'], THREE.Plane> = {
+    back: new THREE.Plane(new THREE.Vector3(0, 0, 1), -ROOM.backZ),
+    left: new THREE.Plane(new THREE.Vector3(1, 0, 0), ROOM.width / 2),
+    right: new THREE.Plane(new THREE.Vector3(-1, 0, 0), ROOM.width / 2),
+  };
+  type DecorDrag = {
+    index: number; start: RoomDecor; item: RoomDecor; startHit: { wall: RoomDecor['wall']; x: number; y: number } | null;
+    pinch: { dist: number; angle: number; size: number; rotation: number } | null;
+  };
+  let decorDrag: DecorDrag | null = null;
+  const aimAt = (clientX: number, clientY: number) => {
+    const r = renderer.domElement.getBoundingClientRect();
+    decorRay.setFromCamera(new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1), camera);
+  };
+  /** Where the pointer meets a wall. In the room any wall can be reached; in Camera view the item stays on its wall. */
+  const wallUnder = (clientX: number, clientY: number, current: RoomDecor['wall']) => {
+    aimAt(clientX, clientY);
+    const point = new THREE.Vector3();
+    let best: { wall: RoomDecor['wall']; point: THREE.Vector3; dist: number } | null = null;
+    const walls = roomGroup.visible ? (['back', 'left', 'right'] as const) : [current];
+    for (const wall of walls) {
+      if (!decorRay.ray.intersectPlane(WALL_PLANES[wall], point)) continue;
+      const inside = point.y >= ROOM.floorY && point.y <= ROOM.ceilingY && (wall === 'back'
+        ? Math.abs(point.x) <= ROOM.width / 2 : point.z >= ROOM.backZ && point.z <= ROOM.backZ + ROOM.depth);
+      if (roomGroup.visible && !inside) continue;
+      const dist = point.distanceTo(decorRay.ray.origin);
+      if (!best || dist < best.dist) best = { wall, point: point.clone(), dist };
+    }
+    return best ? { wall: best.wall, ...decorFromPoint(best.wall, best.point) } : null;
+  };
+  const pinchOf = () => {
+    const [a, b] = [...decorPointers.values()];
+    return a && b ? { dist: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) } : null;
+  };
+  const wrapDeg = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
+  const endDecorDrag = () => {
+    if (!decorDrag) return;
+    const { index, start, item } = decorDrag;
+    decorDrag = null;
+    controls.enabled = true;
+    renderer.domElement.style.cursor = '';
+    const patch: Partial<RoomDecor> = {};
+    for (const key of ['wall', 'x', 'y', 'size', 'rotation'] as const) if (item[key] !== start[key]) Object.assign(patch, { [key]: item[key] });
+    if (Object.keys(patch).length) decorEdit?.onChange(index, patch);
+  };
+  const onDecorPointerDown = (event: PointerEvent) => {
+    if (!decorEdit) return;
+    decorPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (decorDrag) {
+      // A second finger on the item: pinch to resize, twist to turn.
+      const p = pinchOf();
+      if (p) decorDrag.pinch = { ...p, size: decorDrag.item.size, rotation: decorDrag.item.rotation };
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (decorPointers.size > 1) return;
+    aimAt(event.clientX, event.clientY);
+    const index = roomDecor.pick(decorRay);
+    const start = index === null ? undefined : settings.roomDecor[index];
+    if (index === null || !start) return;
+    // The item takes the gesture; the room view must not orbit at the same time.
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    controls.enabled = false;
+    renderer.domElement.setPointerCapture?.(event.pointerId);
+    renderer.domElement.style.cursor = 'grabbing';
+    decorDrag = { index, start: { ...start }, item: { ...start }, startHit: wallUnder(event.clientX, event.clientY, start.wall), pinch: null };
+    decorEdit.onSelect(index);
+  };
+  const onDecorPointerMove = (event: PointerEvent) => {
+    if (!decorEdit) return;
+    if (decorPointers.has(event.pointerId)) decorPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!decorDrag) {
+      if (event.pointerType === 'mouse' && !event.buttons) {
+        aimAt(event.clientX, event.clientY);
+        renderer.domElement.style.cursor = roomDecor.pick(decorRay) === null ? '' : 'grab';
+      }
+      return;
+    }
+    event.stopImmediatePropagation();
+    const drag = decorDrag;
+    const p = pinchOf();
+    if (drag.pinch && p) {
+      drag.item.size = THREE.MathUtils.clamp(Math.round(drag.pinch.size * (p.dist / Math.max(1, drag.pinch.dist)) * 100) / 100, 0.2, 3);
+      drag.item.rotation = Math.round(wrapDeg(drag.pinch.rotation - THREE.MathUtils.radToDeg(p.angle - drag.pinch.angle)));
+    } else if (!drag.pinch) {
+      const hit = wallUnder(event.clientX, event.clientY, drag.item.wall);
+      if (hit) {
+        // Same wall: move by how far the pointer moved, so the item does not jump to the finger. New wall: follow the finger.
+        const same = drag.startHit && drag.startHit.wall === hit.wall;
+        const base = same ? drag.start : null;
+        drag.item.wall = hit.wall;
+        drag.item.x = THREE.MathUtils.clamp(base ? base.x + hit.x - drag.startHit!.x : hit.x, -1, 1);
+        if (drag.item.kind !== 'plant') drag.item.y = THREE.MathUtils.clamp(base ? base.y + hit.y - drag.startHit!.y : hit.y, -1, 1);
+        if (!same) { drag.startHit = hit; drag.start = { ...drag.start, wall: hit.wall, x: drag.item.x, y: drag.item.y }; }
+      }
+    }
+    roomDecor.place(drag.index, drag.item);
+  };
+  const onDecorPointerUp = (event: PointerEvent) => {
+    decorPointers.delete(event.pointerId);
+    if (!decorDrag) return;
+    event.stopImmediatePropagation();
+    if (decorPointers.size === 0) { endDecorDrag(); return; }
+    // One finger left after a pinch: keep the new size and turn, carry on moving from here.
+    const rest = [...decorPointers.values()][0]!;
+    decorDrag.pinch = null;
+    decorDrag.start = { ...decorDrag.item };
+    decorDrag.startHit = wallUnder(rest.x, rest.y, decorDrag.item.wall);
+  };
+  // Mouse: the wheel over an item resizes it; Shift + wheel turns it.
+  let wheelTimer = 0;
+  const onDecorWheel = (event: WheelEvent) => {
+    if (!decorEdit || decorDrag) return;
+    aimAt(event.clientX, event.clientY);
+    const index = roomDecor.pick(decorRay);
+    const current = index === null ? undefined : settings.roomDecor[index];
+    if (index === null || !current) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const item = { ...current };
+    if (event.shiftKey) item.rotation = Math.round(wrapDeg(item.rotation + Math.sign(event.deltaY || event.deltaX) * 5));
+    else item.size = THREE.MathUtils.clamp(Math.round(item.size * Math.exp(-event.deltaY * 0.0015) * 100) / 100, 0.2, 3);
+    settings.roomDecor = settings.roomDecor.map((d, i) => (i === index ? item : d));
+    roomDecor.place(index, item);
+    decorEdit.onSelect(index);
+    window.clearTimeout(wheelTimer);
+    wheelTimer = window.setTimeout(() => decorEdit?.onChange(index, { size: item.size, rotation: item.rotation }), 250);
+  };
+  renderer.domElement.addEventListener('pointerdown', onDecorPointerDown, { capture: true });
+  renderer.domElement.addEventListener('pointermove', onDecorPointerMove, { capture: true });
+  renderer.domElement.addEventListener('pointerup', onDecorPointerUp, { capture: true });
+  renderer.domElement.addEventListener('pointercancel', onDecorPointerUp, { capture: true });
+  renderer.domElement.addEventListener('wheel', onDecorWheel, { capture: true, passive: false });
 
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(ROOM.depth, ROOM.height), wallMat);
   leftWall.position.set(-ROOM.width * 0.5, ROOM.floorY + ROOM.height * 0.5, ROOM.backZ + ROOM.depth * 0.5);
@@ -905,7 +1065,8 @@ export function createGalleryVfx(
 
     // Automatic Cinema Background Dimming
     // Lights go almost out while layers play, like a cinema, and come back as the picture reforms.
-    const targetDim = queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.04, queueVis) : 1.0;
+    // Only the 3D room dims while layers play; Camera view keeps the real surroundings and lighting as they are.
+    const targetDim = viewMode === 'hand' && queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.04, queueVis) : 1.0;
     roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * 4.5));
 
     const wp = WALL_PRESETS[settings.wallStyle];
@@ -915,9 +1076,6 @@ export function createGalleryVfx(
     spotLight.intensity = 2.4 * roomDimFactor;
     // The image-based light dims too, so the room really goes dark and the eye stays on the layers.
     scene.environmentIntensity = 0.08 + 0.92 * roomDimFactor;
-    // In Camera view the real surroundings dim the same way (CSS filter on the live feed).
-    const dimHost = container.closest('.lpv-root') as HTMLElement | null;
-    if (dimHost) dimHost.style.setProperty('--lpv-room-dim', roomDimFactor.toFixed(3));
     // The room borrows the colour of the layer flying past, so light and media feel like one scene.
     const roomTint = mediaQueue.getHeroTint();
     spotLight.color.copy(SPOT_BASE).lerp(roomTint.color, roomTint.strength * 0.5);
@@ -958,7 +1116,8 @@ export function createGalleryVfx(
     artworkGroup.visible = artworkPlacement.visible;
     // Objects are real things: no frame and no gallery room, only the object and its layers.
     const asObject = settings.display === 'object';
-    frameGroup.visible = !asObject;
+    // Camera view shows the real picture in its real surroundings: no 3D frame or mat drawn over them.
+    frameGroup.visible = !asObject && viewMode === 'hand';
     if (asObject !== objectShown) applyRoomVisibility();
     smokeInst.visible = settings.smokeEnabled;
     smokeInst.position.set(settings.smokeX, settings.smokeY, settings.smokeZ);
@@ -1124,6 +1283,7 @@ export function createGalleryVfx(
     container.dataset.roomInk = String(ROOM_INK && room);
     placard.visible = room;
     wallMessage.mesh.visible = !objectShown;
+    roomDecor.group.visible = !objectShown;
     scene.background = hand ? background : null;
     scene.fog = room ? roomFog : null;
     renderer.setClearAlpha(hand ? 1 : 0);
@@ -1177,6 +1337,7 @@ export function createGalleryVfx(
         mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
       }
       if (next.layerOrder) mediaQueue.setLayerOrder(settings.layerOrder);
+      if (next.roomDecor) { roomDecor.setDecor(settings.roomDecor); syncDecorCount(); }
       if (messageFocused && next.messageSide) focusWallMessage();
       if (['wallMessage', 'messageSide', 'messageInk', 'messageSize', 'wallStyle'].some((key) => key in next)) {
         wallMessage.update(settings);
@@ -1184,6 +1345,7 @@ export function createGalleryVfx(
 
       if (next.artworkPreset && next.artworkPreset !== prevPreset) {
         drawProceduralArtwork(artCanvas, next.artworkPreset);
+        canvasShaderMat.uniforms.uArtRect!.value.set(0, 0, 1, 1);
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
@@ -1232,7 +1394,7 @@ export function createGalleryVfx(
         el.onerror = () => reject(new Error('Failed to load matched DB artwork'));
         el.src = url;
       });
-      drawImageCoverFit(artCanvas, img, settings.targetVideo);
+      canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
       analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
       mediaQueue.setPalette(analyzed.palette);
       syncLayerColors();
@@ -1250,7 +1412,7 @@ export function createGalleryVfx(
           el.onerror = () => reject(new Error('Failed to decode artwork image'));
           el.src = url;
         });
-        drawImageCoverFit(artCanvas, img, settings.targetVideo);
+        canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
@@ -1278,6 +1440,16 @@ export function createGalleryVfx(
 
     setTexts(texts: GalleryText[]) {
       mediaQueue.setTexts(texts);
+    },
+
+    setDecorEditing(handlers) {
+      decorEdit = handlers;
+      if (!handlers) { endDecorDrag(); decorPointers.clear(); }
+    },
+
+    setDecorImages(frames: PhotoFrame[]) {
+      roomDecor.setImages(frames.map((frame) => frame.image));
+      syncDecorCount();
     },
 
     useDemoReel() {
@@ -1339,6 +1511,13 @@ export function createGalleryVfx(
 
       mediaQueue.dispose();
       wallMessage.dispose();
+      window.clearTimeout(wheelTimer);
+      renderer.domElement.removeEventListener('pointerdown', onDecorPointerDown, { capture: true });
+      renderer.domElement.removeEventListener('pointermove', onDecorPointerMove, { capture: true });
+      renderer.domElement.removeEventListener('pointerup', onDecorPointerUp, { capture: true });
+      renderer.domElement.removeEventListener('pointercancel', onDecorPointerUp, { capture: true });
+      renderer.domElement.removeEventListener('wheel', onDecorWheel, { capture: true });
+      roomDecor.dispose();
       analyzed.artTexture.dispose();
       analyzed.layerTexture.dispose();
 
