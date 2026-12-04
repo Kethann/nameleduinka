@@ -20,6 +20,8 @@ export const gallerySettingsSchema = z.object({
   /** Play order of the flying layers, set by dragging in Creator. Missing layers follow in the default order. */
   layerOrder: z.array(z.string().regex(/^(video|photo|text):\d{1,2}$/)).max(24).default([]),
   smokeEnabled: z.boolean().default(true),
+  /** See-through "spirit" copies stepping out behind each picture/video layer. */
+  spiritEchoes: z.boolean().default(true),
   smokeX: range(-3, 3).default(0), smokeY: range(-2, 2).default(0), smokeZ: range(-2, 2).default(0),
   wallMessage: z.string().max(180),
   messageSide: z.enum(['left', 'right']),

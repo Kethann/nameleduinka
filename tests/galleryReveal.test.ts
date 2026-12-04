@@ -22,8 +22,10 @@ describe('gallery layer shader', () => {
 
   it('keeps the media sharp and puts smoke only at the edges, coloured by the media there', () => {
     const { material, texture, shader } = shaderFor(false);
-    // The thin edge feather is at most 7.5% of the layer, not the old oval cut.
-    expect(shader).toContain('mix(0.012, 0.075, uSmokeBlend)');
+    // A soft smoky edge of at most 11% of the layer (no hard cut line), not the old oval cut.
+    expect(shader).toContain('mix(0.035, 0.11, uSmokeBlend)');
+    // The haze fades out before the padded quad ends on every side, so no straight border line shows.
+    expect(shader).toMatch(/smoothstep\(0\.45, 0\.92, toBorder\.x\)\) \* \(1\.0 - smoothstep\(0\.45, 0\.92, toBorder\.y\)\)/);
     expect(shader).not.toContain('length(p * vec2(1.04, 1.08))');
     // Edge smoke samples the media at the nearest edge point.
     expect(shader).toMatch(/edgeCol = \(media\(near\)/);

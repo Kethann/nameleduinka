@@ -51,6 +51,9 @@ const CYCLE_DURATION = 24;
 // Preserve horizontal breathing room on phones instead of cropping the picture to the viewport.
 const viewFov = (aspect: number) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(44 / 2)) / Math.min(1, aspect)));
 
+/** Ink splashes and splatter on the room's walls and floor. Off until the owner describes a new version. */
+const ROOM_INK = false;
+
 // Android/low-memory phones get lighter smoke and splatter so the reveal stays smooth.
 const LOW_TIER = typeof navigator !== 'undefined' && perfTier() === 'low';
 const SMOKE_COUNT = LOW_TIER ? 160 : 320;
@@ -699,6 +702,7 @@ export function createGalleryVfx(
   // 5. Marvel-Intro Sequential 3D Depth Queue
   const mediaQueue = new MediaDepthQueue(analyzed.palette, { lowTier: LOW_TIER });
   mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
+  mediaQueue.setSpiritEchoes(settings.spiritEchoes);
   mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
   mediaQueue.setLayerOrder(settings.layerOrder);
   mediaQueue.setFrameScale(settings.frameScale);
@@ -1109,8 +1113,10 @@ export function createGalleryVfx(
     objectShown = settings.display === 'object';
     const room = hand && !objectShown;
     roomGroup.visible = room;
-    splashInst.visible = room;
-    splatterPoints.visible = room;
+    // Owner asked to remove the ink around the room for now (2026-12-04); they will describe a new version.
+    splashInst.visible = ROOM_INK && room;
+    splatterPoints.visible = ROOM_INK && room;
+    container.dataset.roomInk = String(ROOM_INK && room);
     placard.visible = room;
     wallMessage.mesh.visible = !objectShown;
     scene.background = hand ? background : null;
@@ -1183,6 +1189,7 @@ export function createGalleryVfx(
       if (next.paletteRichness !== undefined && next.paletteRichness !== prevRichness) {
         syncLayerColors();
       }
+      if (next.spiritEchoes !== undefined) mediaQueue.setSpiritEchoes(settings.spiritEchoes);
       if (next.smokeBlend !== undefined || next.smokeEnabled !== undefined) {
         mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
       }

@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { layerOrder, MediaDepthQueue, wrapLayerText } from '../src/features/liquid-paint-vfx/engine/mediaQueue';
 import { DEFAULT_MEDIA_PLACEMENT } from '../src/content/gallerySettings';
@@ -126,10 +127,64 @@ describe('mixed layers', () => {
     const shown = queue.group.children.filter((m) => m.visible) as unknown as { children: { material: { uniforms: Record<string, { value: unknown }> } }[]; material: { uniforms: Record<string, { value: unknown }> } }[];
     expect(shown.length).toBeGreaterThan(0);
     for (const layer of shown) {
-      expect(layer.children).toHaveLength(1);
-      expect(layer.children[0]!.material.uniforms.uTex!.value).toBe(layer.material.uniforms.uTex!.value);
-      expect(layer.children[0]!.material.uniforms.uIsVideo!.value).toBe(layer.material.uniforms.uIsVideo!.value);
+      const smoke = layer.children.find((c) => 'uAmount' in c.material.uniforms)!;
+      expect(smoke.material.uniforms.uTex!.value).toBe(layer.material.uniforms.uTex!.value);
+      expect(smoke.material.uniforms.uIsVideo!.value).toBe(layer.material.uniforms.uIsVideo!.value);
     }
+  });
+  it('steps see-through spirit echoes out behind picture and video layers, each on a different subject', async () => {
+    await queue.setVideoClips(clips(1));
+    queue.setPhotoFrames([photo('e')]);
+    for (let i = 0; i < 40; i++) queue.update(0.05, i * 0.05, 1);
+    type Layer = THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+    const shown = (queue.group.children as Layer[]).filter((m) => m.visible);
+    const echoesOf = (layer: Layer) => (layer.children as Layer[]).filter((c) => 'uGhost' in c.material.uniforms);
+    const withEchoes = shown.filter((layer) => echoesOf(layer).some((e) => e.visible));
+    expect(withEchoes.length).toBeGreaterThan(0);
+    for (const layer of withEchoes) {
+      const echoes = echoesOf(layer).filter((e) => e.visible);
+      for (const echo of echoes) {
+        expect(echo.material.uniforms.uTex!.value).toBe(layer.material.uniforms.uTex!.value); // the same live media
+        expect(echo.material.uniforms.uGhost!.value).toBeGreaterThan(0);
+        expect(echo.material.uniforms.uGhost!.value).toBeLessThan(0.6); // always see-through
+        expect(echo.position.z).toBeLessThan(0); // behind the layer, in real depth
+        expect(echo.renderOrder).toBeLessThan(layer.renderOrder);
+      }
+      if (echoes.length >= 2) {
+        const [a, b] = echoes.map((e) => e.material.uniforms.uFocus!.value as THREE.Vector3);
+        expect(a!.distanceTo(b!)).toBeGreaterThan(0.2); // each echo focuses a different subject
+        expect(echoes[1]!.position.z).toBeLessThan(echoes[0]!.position.z);
+      }
+    }
+    expect(shown.every((layer) => layer.material.uniforms.uGhost!.value === 0)).toBe(true); // the layer itself stays clear
+    queue.setSpiritEchoes(false);
+    queue.update(0.05, 3, 1);
+    expect(shown.every((layer) => echoesOf(layer).every((e) => !e.visible))).toBe(true);
+  });
+  it('fills the whole gap to the layer behind with echoes, so no empty space shows between layers', async () => {
+    await queue.setVideoClips(clips(2));
+    queue.setPhotoFrames([photo('f'), photo('g')]);
+    for (let i = 0; i < 60; i++) queue.update(0.05, i * 0.05, 1);
+    type Layer = THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+    queue.group.updateMatrixWorld(true);
+    const shown = (queue.group.children as Layer[]).filter((m) => m.visible).sort((a, b) => b.position.z - a.position.z);
+    let checked = 0;
+    for (let i = 0; i < shown.length - 1; i++) {
+      const layer = shown[i]!, behind = shown[i + 1]!;
+      const echoes = (layer.children as Layer[]).filter((c) => 'uGhost' in c.material.uniforms && c.visible);
+      if (echoes.length < 3 || (layer.material.uniforms.uProgress!.value as number) < 0.3) continue;
+      const gap = layer.position.z - behind.position.z;
+      if (gap < 0.05) continue;
+      // Every depth step along layer → echoes → next layer is a small, even share of the gap.
+      const zs = [layer.position.z, ...echoes.map((e) => e.getWorldPosition(new THREE.Vector3()).z), behind.position.z].sort((a, b) => b - a);
+      const steps = zs.slice(1).map((z, k) => zs[k]! - z);
+      expect(Math.max(...steps)).toBeLessThan(gap / (echoes.length + 1) + 0.02);
+      // The last echo also slides sideways most of the way to where the next layer sits.
+      const last = echoes[echoes.length - 1]!.getWorldPosition(new THREE.Vector3());
+      expect(last.distanceTo(behind.position)).toBeLessThan(layer.position.distanceTo(behind.position) * 0.4);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
   });
   it('interleaves kinds and leaves the on-frame clip to the target', () => {
     expect(layerOrder({ video: 2, photo: 2, text: 1 }, false).map((r) => `${r.kind[0]}${r.index}`)).toEqual(['v0', 'p0', 't0', 'v1', 'p1']);

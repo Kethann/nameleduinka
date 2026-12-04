@@ -3,6 +3,7 @@ import { DEFAULT_MEDIA_PLACEMENT, type GalleryText, type MediaPlacement } from '
 import { placeMedia } from '../../../content/mediaPlacement';
 import type { MediaMode, PaletteSwatch, PhotoFrame, VideoClip } from '../types';
 import { createLayerShaderMaterial, createLayerSmokeGeometry, createLayerSmokeMaterial, LAYER_PAD } from './shaders';
+import { focusPointsOf, type FocusPoint } from './focusPoints';
 import { orderedLayers, type LayerCounts, type LayerKind, type LayerRef } from '../../../content/layerOrder';
 
 const DEMO_W = 512;
@@ -56,6 +57,8 @@ interface Slot {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   /** Volumetric edge smoke, a child of the layer so it travels with it. */
   smoke: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  /** See-through "spirit" copies just behind the layer, each focused on a different subject. */
+  echoes: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[];
   progress: number;
   segmentId: number;
   item: QueueItem | null;
@@ -81,6 +84,11 @@ function sampleImageInfo(source: CanvasImageSource, ctx: CanvasRenderingContext2
 
 const hash = (n: number) => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
+/** See-through strength of each spirit echo, nearest first. */
+const ECHO_STRENGTH = [0.58, 0.46, 0.34, 0.24];
+const echoInverse = new THREE.Matrix4();
+const echoTarget = new THREE.Vector3();
+
 export class MediaDepthQueue {
   /** The flying layers. */
   readonly group = new THREE.Group();
@@ -99,6 +107,9 @@ export class MediaDepthQueue {
   private unmuteVideo = false;
   private visibility = 0;
   private smokeBlend = 0.6;
+  private echoes = true;
+  /** Main subjects of each picture / video / demo, refreshed for moving media. */
+  private focus = new WeakMap<THREE.Texture, [FocusPoint, FocusPoint]>();
   private frameScale = 1;
   private frameSpread = 1;
   private frameDepth = 1;
@@ -145,8 +156,16 @@ export class MediaDepthQueue {
       const smoke = new THREE.Mesh(smokeGeom, createLayerSmokeMaterial(this.demos[0]!.texture, this.lowTier));
       smoke.frustumCulled = false;
       mesh.add(smoke);
+      // Echoes always use the cheaper noise: they are faint, and phones stay smooth.
+      const echoes = Array.from({ length: this.lowTier ? 3 : 4 }, () => {
+        const echo = new THREE.Mesh(geom, createLayerShaderMaterial(this.demos[0]!.texture, true));
+        echo.visible = false;
+        echo.frustumCulled = false;
+        mesh.add(echo);
+        return echo;
+      });
       this.group.add(mesh);
-      this.slots.push({ mesh, smoke, progress: 0, segmentId: i, item: null });
+      this.slots.push({ mesh, smoke, echoes, progress: 0, segmentId: i, item: null });
     }
     this.rebuildItems();
   }
@@ -179,6 +198,7 @@ export class MediaDepthQueue {
     this.demos.forEach((d, k) => d.color.copy(this.getPaletteColor(k)));
   }
   setSmokeBlend(blend: number): void { this.smokeBlend = blend; }
+  setSpiritEchoes(on: boolean): void { this.echoes = on; }
   /** Apply the creator's dragged order. Unchanged orders do not restart the flight. */
   setLayerOrder(order: readonly string[]): void {
     if (order.join() === this.savedOrder.join()) return;
@@ -557,6 +577,12 @@ export class MediaDepthQueue {
       const d = Math.abs(p - HERO_PROGRESS);
       if (d < heroDist) { heroDist = d; this.heroColor.lerp(item.color, Math.min(1, dt * 3)); }
     }
+    // Echoes need every layer's final place, so they reach the real layer behind them.
+    for (let i = 0; i < this.activeCount && i < this.slots.length; i++) {
+      const slot = this.slots[i]!;
+      if (!slot.mesh.visible || !slot.item) { for (const e of slot.echoes) e.visible = false; continue; }
+      this.updateEchoes(slot, slot.item, slot.progress, visibility, elapsed, sampleNow);
+    }
     // The smoke keeps the colour of the media all the way through, easing between layers without dropping out.
     const heroTarget = this.activeCount ? visibility : 0;
     this.heroStrength += (heroTarget - this.heroStrength) * Math.min(1, dt * 2.5);
@@ -568,13 +594,76 @@ export class MediaDepthQueue {
     this.updateVideoAudio();
   }
 
+  /** The nearest visible layer behind this one (further from the viewer), or null for the deepest. */
+  private layerBehind(slot: Slot): Slot | null {
+    let best: Slot | null = null;
+    for (let i = 0; i < this.activeCount && i < this.slots.length; i++) {
+      const s = this.slots[i]!;
+      if (s === slot || !s.mesh.visible || s.mesh.position.z >= slot.mesh.position.z) continue;
+      if (!best || s.mesh.position.z > best.mesh.position.z) best = s;
+    }
+    return best;
+  }
+
+  /**
+   * Spirit echoes fill the space between this layer and the one behind it:
+   * copies spaced evenly along the way, each sliding, shrinking and fading
+   * towards the next layer, so the layers read as one continuous trail
+   * instead of separate cards with empty gaps.
+   */
+  private updateEchoes(slot: Slot, item: QueueItem, p: number, visibility: number, elapsed: number, sampleNow: boolean): void {
+    const wanted = this.echoes && item.kind !== 'text';
+    if (!wanted) { for (const e of slot.echoes) e.visible = false; return; }
+    const mesh = slot.mesh;
+    const behind = this.layerBehind(slot);
+    mesh.updateMatrix();
+    echoInverse.copy(mesh.matrix).invert();
+    // Where the next layer sits, in this layer's own units (x, y as fractions of the layer; z real depth).
+    if (behind) echoTarget.copy(behind.mesh.position).applyMatrix4(echoInverse);
+    else echoTarget.set(0, 0, Z_BACK - 0.25 - mesh.position.z); // deepest layer: trail back into the picture
+    const sx = behind ? behind.mesh.scale.x / mesh.scale.x : 0.8;
+    const sy = behind ? behind.mesh.scale.y / mesh.scale.y : 0.8;
+    const orderBehind = behind ? behind.mesh.renderOrder : mesh.renderOrder - 4;
+    let focus = this.focus.get(item.texture);
+    // Pictures are read once; videos and the animated demo a few times a second as their subjects move.
+    if (!focus || (sampleNow && item.kind !== 'photo')) {
+      const video = item.kind === 'video' ? this.clips[item.index]?.video : undefined;
+      const source = video ?? (item.texture.image as CanvasImageSource | undefined);
+      const found = source && (!video || video.readyState >= 2) ? focusPointsOf(source) : null;
+      if (found) { focus = found; this.focus.set(item.texture, found); }
+    }
+    const subjects = focus ?? [{ x: 0.35, y: 0.5 }, { x: 0.68, y: 0.5 }];
+    const emerge = THREE.MathUtils.smoothstep(p, 0.04, 0.24);
+    const u = mesh.material.uniforms;
+    const count = slot.echoes.length;
+    slot.echoes.forEach((echo, k) => {
+      const n = k + 1;
+      // Evenly spaced through the gap; the last copy stops just short of the next layer.
+      const t = (n / (count + 1)) * emerge;
+      const sway = Math.sin(elapsed * 0.6 + n * 1.7 + slot.segmentId) * 0.01;
+      echo.position.set(echoTarget.x * t + sway, echoTarget.y * t + sway * 0.5, echoTarget.z * t - 0.004 * n);
+      echo.scale.set(THREE.MathUtils.lerp(1, sx, t), THREE.MathUtils.lerp(1, sy, t), 1);
+      // Drawn in true depth order between the two layers, so the see-through blending stays right.
+      echo.renderOrder = THREE.MathUtils.lerp(mesh.renderOrder, orderBehind, t) - 0.01 * n;
+      echo.visible = emerge > 0.01;
+      const e = echo.material.uniforms;
+      for (const key of ['uTex', 'uIsVideo', 'uHasAlpha', 'uAspect', 'uTime', 'uProgress', 'uSmokeBlend'] as const) e[key]!.value = u[key]!.value;
+      e.uSeed!.value = (u.uSeed!.value as number) + n * 1.31;
+      e.uVisibility!.value = visibility * emerge;
+      // Strong near the layer, fading as it nears the next one, so the trail hands over smoothly.
+      e.uGhost!.value = ECHO_STRENGTH[k] ?? ECHO_STRENGTH[ECHO_STRENGTH.length - 1]! * 0.8;
+      const subject = subjects[k % 2]!;
+      (e.uFocus!.value as THREE.Vector3).set(subject.x, 1 - subject.y, 0.34);
+    });
+  }
+
   dispose(): void {
     this.clearVideoElements();
     for (const r of [...this.photos, ...this.texts, ...this.demos]) r.texture.dispose();
     this.photos = []; this.texts = []; this.demos = [];
     this.slots[0]?.mesh.geometry.dispose();
     this.slots[0]?.smoke.geometry.dispose();
-    for (const s of this.slots) { s.mesh.material.dispose(); s.smoke.material.dispose(); }
+    for (const s of this.slots) { s.mesh.material.dispose(); s.smoke.material.dispose(); for (const e of s.echoes) e.material.dispose(); }
     this.slots = [];
   }
 }

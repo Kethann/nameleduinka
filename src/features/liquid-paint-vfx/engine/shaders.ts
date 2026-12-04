@@ -537,6 +537,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
       uVisibility: { value: 0 },
       uSmokeBlend: { value: 0.6 }, // 0 = clean edges, 1 = full smoke edge
       uSeed: { value: 0 },
+      uGhost: { value: 0 }, // 0 = the layer itself; > 0 = a see-through "spirit" echo of it, this strong
+      uFocus: { value: new THREE.Vector3(0.5, 0.5, 0.32) }, // echo's subject in media coords (x, y up) and radius
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -546,6 +548,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform float uGhost;
+      uniform vec3 uFocus;
       uniform sampler2D uTex;
       uniform float uIsVideo;
       uniform float uHasAlpha;
@@ -602,9 +606,11 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         vec4 tex = media(m);
         float inRect = step(0.0, inside);
 
-        // Thin noisy edge: the smoke eats at most a few percent of the picture.
-        float feather = mix(0.012, 0.075, uSmokeBlend);
-        float edgeMask = smoothstep(0.0, feather, inside + (smoke - 0.5) * feather * 1.3);
+        // Soft, smoky edge: the picture melts into the smoke over a band, never a cut line.
+        // (inside is per axis, so the band is measured on the short side for wide media too.)
+        float feather = mix(0.035, 0.11, uSmokeBlend);
+        float edgeMask = smoothstep(0.0, feather, inside + (smoke - 0.5) * feather * 1.1);
+        edgeMask = edgeMask * edgeMask * (3.0 - 2.0 * edgeMask);
         // Collage blend: in the outer band only, dark areas turn semi-transparent.
         float luma = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
         float band = 1.0 - smoothstep(0.0, 0.2, inside);
@@ -639,14 +645,30 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           aura = max(reach * (1.0 - inRect), (1.0 - edgeMask) * inRect);
         }
         aura *= smoothstep(0.32, 0.72, smoke + 0.12) * smokeIn;
+        // The haze must be gone before the quad ends on every side, or its border shows as a straight line.
+        vec2 toBorder = outV / uPad;
+        aura *= (1.0 - smoothstep(0.45, 0.92, toBorder.x)) * (1.0 - smoothstep(0.45, 0.92, toBorder.y));
         // A light in-card haze; the volumetric smoke comes from the 3D puffs around the layer.
         float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA);
 
         float alpha = (mediaA + auraA) * exitFade * uVisibility;
+        if (uGhost > 0.0) {
+          // Spirit echo: its own subject stays in focus, the rest of it fades away.
+          vec2 d = (m - uFocus.xy) * vec2(uAspect, 1.0) / max(uAspect, 1.0);
+          float focus = 1.0 - smoothstep(uFocus.z * 0.45, uFocus.z, length(d) + (smoke - 0.5) * 0.08);
+          // Wide, smoky edges: an echo melts into the smoke and the layers around it, never a hard rectangle.
+          float soft = smoothstep(0.0, 0.22, inside + (smoke - 0.5) * 0.12);
+          alpha *= uGhost * mix(0.16, 1.0, focus) * soft;
+        }
         if (alpha < 0.003) discard;
         // Pure media colour at that spot of the edge, only shaded by the smoke's thickness.
         vec3 smokeCol = edgeCol * (0.85 + 0.4 * smoke);
         vec3 col = (tex.rgb * mediaA + smokeCol * auraA) / max(mediaA + auraA, 0.0001);
+        if (uGhost > 0.0) {
+          // Lighter and softer in colour than the layer, so it reads as its spirit.
+          float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(col, vec3(l) * 1.1 + col * 0.12, 0.38) * 1.08;
+        }
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

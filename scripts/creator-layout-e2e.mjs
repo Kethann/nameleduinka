@@ -25,10 +25,11 @@ try {
   }), 'Settings must be unique, without demo/debug controls or duplicate playback actions');
   const jump = async (label) => {
     await page.$eval('.lpv-director-body', (el) => { el.scrollTop = 0; });
-    await page.click(`.lpv-step-nav button::-p-text(${label})`);
+    // Activate the tab directly: emulated touch adds a late synthetic tap that races any focus check.
+    await page.$eval(`.lpv-step-nav button::-p-text(${label})`, (el) => el.click());
     // Each step is a tab: only its own section is on screen, and it receives focus.
     await page.waitForFunction((label) => document.querySelector('.lpv-step-nav [aria-selected="true"]')?.textContent.trim() === label
-      && document.activeElement?.closest('.lpv-director-body'), {}, label);
+      && document.activeElement?.matches('.lpv-director-body [role="tabpanel"], .lpv-director-body .lpv-save-step'), {}, label);
     assert(await page.evaluate(() => {
       const active = document.activeElement.getBoundingClientRect();
       const body = document.querySelector('.lpv-director-body').getBoundingClientRect();

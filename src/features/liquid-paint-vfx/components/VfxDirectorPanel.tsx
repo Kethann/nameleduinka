@@ -139,14 +139,23 @@ export function VfxDirectorPanel({
   const lookStepRef = useRef<HTMLElement>(null);
   const saveStepRef = useRef<HTMLDivElement>(null);
   const stepRef: Record<Step, RefObject<HTMLElement | null>> = { picture: targetStepRef, layers: mediaStepRef, look: lookStepRef, save: saveStepRef };
-  const goTo = (next: Step) => { focusStep.current = true; setStep(next); };
+  // Tabs never take focus on press (see onMouseDown), so the step keeps it.
+  // If the browser was mid-layout (rotation, resize) the focus can be dropped, so check and retry briefly.
+  const revealStep = (element: HTMLElement | null, tries = 4) => {
+    if (!element?.isConnected || element.hidden) return;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: 'start', behavior: 'instant' });
+    if (document.activeElement !== element && tries > 0) window.setTimeout(() => revealStep(element, tries - 1), 50);
+  };
+  const goTo = (next: Step) => {
+    // The step already shown does not re-render, so move focus to it straight away.
+    if (next === step) { revealStep(stepRef[next].current); return; }
+    focusStep.current = true; setStep(next);
+  };
   useEffect(() => {
     if (!focusStep.current) return;
     focusStep.current = false;
-    const element = stepRef[step].current;
-    if (!element) return;
-    element.focus({ preventScroll: true });
-    element.scrollIntoView({ block: 'start', behavior: 'instant' });
+    revealStep(stepRef[step].current);
   });
   // After the first picture is added, guide straight on to the layers.
   const hadTarget = useRef(hasTarget);
@@ -184,6 +193,7 @@ export function VfxDirectorPanel({
             {STEPS.map(([id, label]) => (
               <button key={id} type="button" role="tab" id={`${bodyId}-tab-${id}`} aria-controls={`${bodyId}-panel-${id}`}
                 aria-selected={step === id} tabIndex={step === id ? 0 : -1} className={step === id ? 'active' : ''}
+                onMouseDown={(event) => event.preventDefault() /* a tap moves focus to the step, not the tab */}
                 onClick={() => goTo(id)}>
                 <Icon name={STEP_ICON[id]} size={17} />
                 <span>{label}</span>
@@ -325,6 +335,8 @@ export function VfxDirectorPanel({
 
           <section role="tabpanel" id={`${bodyId}-panel-look`} aria-labelledby={`${bodyId}-tab-look`} className="lpv-sec" ref={lookStepRef} tabIndex={-1} aria-label="Look" hidden={step !== 'look'}>
             <h4><span className="lpv-step-no">3</span> Look</h4>
+            <label className="lpv-check"><input type="checkbox" checked={settings.spiritEchoes}
+              onChange={(event) => onChangeSettings({ spiritEchoes: event.target.checked })} /><span>Spirit echoes behind layers</span></label>
             <label className="lpv-check"><input type="checkbox" checked={settings.smokeEnabled}
               onChange={(event) => onChangeSettings({ smokeEnabled: event.target.checked })} /><span>Show smoke</span></label>
             {settings.smokeEnabled && <>
