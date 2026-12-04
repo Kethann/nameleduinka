@@ -20,11 +20,14 @@ import { prepareGalleryExperience, type PreparedGalleryExperience } from '../../
 import { describeCameraError, openBackCamera, requestMotionPermission, stopStream } from '../../../lib/device';
 import { InnerParticleField } from './InnerParticleField';
 import { Icon } from './Icon';
+import { loadingWords } from '../../../lib/loadingWords';
 
 type Stage = 'loading' | 'idle' | 'scanning' | 'matching' | 'preparing' | 'ready' | 'opening' | 'error';
 interface Props {
   allowUpload: boolean;
   initialFile?: File;
+  /** Opened from the start page's Scan image: go straight to the camera, no second choice. */
+  autoCamera?: boolean;
   onPrepareScene: () => Promise<void>;
   onExperience: (prepared: PreparedGalleryExperience) => Promise<void>;
   onClose: () => void;
@@ -55,7 +58,7 @@ function quadToBracketPaths(q: QuadCorners): string {
   ].join(' ');
 }
 
-export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, onExperience, onClose }: Props) {
+export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false, onPrepareScene, onExperience, onClose }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -85,6 +88,11 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
   const [quad, setQuad] = useState<QuadCorners>(DEFAULT_ALIGNED_QUAD);
   const [locked, setLocked] = useState(false);
   const [gift, setGift] = useState<{ message: string; from: string } | null>(null);
+  // The camera/upload choice was already made on the start page; show it again only if that path fails.
+  const [choices, setChoices] = useState(!autoCamera && !initialFile);
+  const uploadUrl = useRef('');
+  const autoStarted = useRef(false);
+  const [word, setWord] = useState('');
 
   const stopCamera = () => {
     tracker.current?.stop();
@@ -149,6 +157,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
       stopCamera();
       prepared.current?.release();
       library.current?.release?.();
+      if (uploadUrl.current) URL.revokeObjectURL(uploadUrl.current);
     };
   }, [allowUpload]);
 
@@ -163,6 +172,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     prepared.current = null;
     setTitle('');
     setPreview('');
+    if (uploadUrl.current) URL.revokeObjectURL(uploadUrl.current);
+    uploadUrl.current = '';
     const op = new AbortController();
     operation.current = op;
     return op;
@@ -172,6 +183,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
   const fail = (op: AbortController, error: unknown) => {
     if (!current(op)) return;
     stopCamera();
+    setChoices(true);
     setStage('error');
     setMessage(error instanceof Error ? error.message : 'Could not open the experience. Try again.');
   };
@@ -181,6 +193,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     const poster = library.current?.manifest.posters[index];
     if (!poster) throw new Error('This picture has no saved experience.');
     stopCamera();
+    // The card now shows the straightened picture, so the corners frame it (never a squashed camera quad).
+    setQuad(DEFAULT_ALIGNED_QUAD);
     setLocked(true);
     setStage('preparing');
     setTitle(poster.title);
@@ -189,7 +203,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
         ? { message: poster.gift?.message ?? '', from: poster.gift?.from ?? '' }
         : null,
     );
-    setMessage('Match found. Downloading and checking the picture and video…');
+    setMessage('Match found. Downloading and checking the picture and video.');
     const result = await prepareGalleryExperience(
       poster,
       anySignal([op.signal, timeoutSignal(90000)]),
@@ -208,14 +222,14 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     prepared.current = result;
     setPreview(result.image);
     setStage('ready');
-    setMessage('Picture and video loaded. Ready to experience.');
+    setMessage('Ready to experience.');
   };
 
   const camera = async () => {
     if (!library.current) return;
     const op = begin();
     setStage('scanning');
-    setMessage('[ ALIGNING & SCANNING... ]');
+    setMessage('Point your camera at the picture.');
     try {
       const video = document.createElement('video');
       video.className = 'lpv-scan-video';
@@ -286,7 +300,9 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     if (!allowUpload || !library.current) return;
     const op = begin();
     setStage('matching');
-    setMessage('Checking picture features against saved pictures…');
+    setMessage('Checking your picture.');
+    // Show the picture itself under the dot scan while it is checked.
+    if (file.type.startsWith('image/')) { uploadUrl.current = URL.createObjectURL(file); setPreview(uploadUrl.current); }
     try {
       if (file.size > 24 * 1024 * 1024) throw new Error('Please choose a picture smaller than 24 MB.');
       let index = await matchPicture(
@@ -325,6 +341,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
       if (!current(op)) return;
       if (index === null) {
         setStage('idle');
+        setPreview('');
+        setChoices(true);
         setMessage('No match found. Try a clearer photo of a saved picture.');
         return;
       }
@@ -338,7 +356,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     const ready = prepared.current;
     if (stage !== 'ready' || !ready) return;
     setStage('opening');
-    setMessage('Preparing the gallery…');
+    setMessage('Opening the gallery.');
     try {
       await onExperience(ready);
       prepared.current = null;
@@ -358,9 +376,25 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     }
   }, [stage, initialFile]);
 
+  useEffect(() => {
+    if (stage === 'idle' && autoCamera && !initialFile && !autoStarted.current) {
+      autoStarted.current = true;
+      void camera();
+    }
+  }, [stage, autoCamera, initialFile]);
+
   const busy = ['loading', 'matching', 'preparing', 'opening'].includes(stage);
   const giftIntro = gift !== null && stage === 'ready';
-  const showParticles = Boolean(preview) && (stage === 'preparing' || stage === 'ready' || stage === 'opening');
+  const showParticles = Boolean(preview) && (stage === 'matching' || stage === 'preparing' || stage === 'ready' || stage === 'opening');
+  // While something loads, the line under the picture cycles through art words; the real status stays for screen readers.
+  const loadingNow = stage === 'loading' || stage === 'matching' || stage === 'preparing' || stage === 'opening';
+  useEffect(() => {
+    if (!loadingNow) { setWord(''); return; }
+    const words = loadingWords();
+    setWord(words.take());
+    const timer = window.setInterval(() => setWord(words.take()), 1400);
+    return () => window.clearInterval(timer);
+  }, [loadingNow]);
 
   return (
     <div
@@ -405,7 +439,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
           </button>
         </div>
 
-        <div className="lpv-btn-row" hidden={giftIntro}>
+        <div className="lpv-btn-row" hidden={giftIntro || !choices}>
           <button
             type="button"
             className="lpv-btn-sm"
@@ -467,11 +501,6 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
               >
                 <path ref={bracketPathRef} d={quadToBracketPaths(quad)} />
               </svg>
-              {stage === 'scanning' && (
-                <div className="lpv-scan-pill" aria-hidden="true">
-                  [ ALIGNING &amp; SCANNING... ]
-                </div>
-              )}
             </>
           )}
         </div>
@@ -484,8 +513,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
             <p>Your gift is ready.</p>
           </div>
         )}
-        <p className="lpv-scan-status" role="status" aria-live="polite">
-          {message}
+        <p className={`lpv-scan-status${loadingNow ? ' is-loading' : ''}`} role="status" aria-live="polite">
+          {loadingNow ? <><span className="lpv-sr">{message}</span><span className="lpv-scan-word" key={word} aria-hidden="true">{word}…</span></> : message}
         </p>
         <button
           type="button"
@@ -497,7 +526,6 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
             void enter();
           }}
         >
-          <span className="lpv-xp-smoke" aria-hidden="true"><i /><i /><i /><i /></span>
           {stage === 'opening' ? 'Opening…' : giftIntro ? 'Open gift' : 'Experience it'}
         </button>
         <small>Only saved pictures can open.</small>

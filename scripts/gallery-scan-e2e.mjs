@@ -46,7 +46,7 @@ try {
   assert.equal(await page.$eval('.lpv-start-actions button', (el) => getComputedStyle(el).transitionDuration), '0s');
   await page.emulateMediaFeatures([]);
   await page.setViewport({ width: 1280, height: 900 });
-  await click('Scan image'); await status('Use the camera');
+  await click('Scan image'); await page.waitForSelector('.lpv-scan-card'); assert(await page.$eval('.lpv-scan-card .lpv-btn-row', (el) => el.hidden), 'Scan image goes straight to the camera, no second choice');
   const publicPage = await browser.newPage();
   const publicUrl = new URL(server.resolvedUrls.local[0]);
   publicUrl.hostname = 'public.localhost'; publicUrl.pathname = '/creator/gallery';
@@ -68,8 +68,7 @@ try {
   });
   assert.equal(await page.$('.lpv-toast'), null, 'Viewer file drops must not edit the artwork');
   assert(await page.$('input[aria-label="Picture to match"]'));
-  assert(await disabled());
-  await click('Use camera'); await status('Ready to experience', 120000);
+  await status('Ready to experience', 120000);
   await click('Experience it');
   await page.waitForSelector('.lpv-scan-backdrop', { hidden: true }).catch(async (error) => {
     console.error({ errors, text: await page.evaluate(() => document.body.innerText.slice(-4000)) });
@@ -90,7 +89,7 @@ try {
   await page.waitForSelector('.lpv-viewer-nav');
   assert.equal(await page.$('.lpv-director'), null);
   await click('Home'); await page.waitForSelector('.lpv-start');
-  await click('Scan image'); await status('Use the camera');
+  await click('Scan image'); await page.waitForSelector('.lpv-scan-card');
   await click('Close'); await page.waitForSelector('.lpv-start');
   await page.evaluate(() => { location.hash = '#/editor'; });
   await page.waitForSelector('.lpv-director');
@@ -129,6 +128,13 @@ try {
   await upload.uploadFile(path.resolve('public/content/ember-night/poster.png'));
   await status('Downloading and checking');
   assert(await disabled(), 'Enter must remain disabled while a media download is pending');
+  // While it loads: the uploaded picture under the dot scan, and art words that keep changing (no long status text).
+  assert(await page.$('.lpv-scan-aligned-frame .lpv-scan-picture'), 'The uploaded picture shows during the dot scan');
+  const firstWord = await page.$eval('.lpv-scan-word', (el) => el.textContent);
+  assert.match(firstWord, /^[A-Z][a-z]+ing…$/);
+  await page.waitForFunction((w) => document.querySelector('.lpv-scan-word')?.textContent !== w, { timeout: 5000 }, firstWord);
+  assert.equal(await page.$eval('.lpv-scan-status', (el) => el.innerText.trim().endsWith('…')), true, 'Only the word is visible while loading');
+  await page.screenshot({ path: '.e2e/gallery-scan-loading.png' });
   const downloadDeadline = Date.now() + 10000;
   while (!releaseVideo) {
     assert(Date.now() < downloadDeadline, 'Expected the preparation video request');
@@ -177,7 +183,7 @@ try {
     if (source === 'upload') {
       await (await page.$('input[aria-label="Upload image"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));
     } else {
-      await click('Scan image'); await status('Use the camera'); await click('Use camera');
+      await click('Scan image');
     }
     await status('Ready to experience', 120000);
     await page.waitForSelector('[data-testid="matched-gift-intro"]');
@@ -193,13 +199,13 @@ try {
     await click('Home'); await page.waitForSelector('.lpv-start');
   }
   giftManifest = false;
-  await click('Scan image'); await status('Use the camera');
+  await click('Scan image'); await page.waitForSelector('.lpv-scan-card');
   assert.equal(await page.$('[data-testid="matched-gift-intro"]'), null, 'Gift intro must not leak into a new scan');
   await click('Close');
   console.log('PASS: camera and uploaded gift matches show message/sender before Open gift; Home resets the intro');
   // After a camera match the experience keeps tracking the real picture, so it stays fixed on it.
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
-  await click('Scan image'); await status('Use the camera'); await click('Use camera');
+  await click('Scan image');
   await status('Ready to experience', 120000);
   await click('Experience it');
   await page.waitForSelector('.lpv-scan-backdrop', { hidden: true, timeout: 60000 });
@@ -207,6 +213,11 @@ try {
   await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.motionTracking === 'picture', { timeout: 60000 });
   await new Promise((resolve) => setTimeout(resolve, 800));
   await page.screenshot({ path: '.e2e/gallery-tracking-locked.png' });
+  // The phone's motion sensor reads tilt like a level: upright 90°, flat 0°.
+  const tilt = (beta) => page.evaluate((b) => { window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 30, beta: b, gamma: 0 })); return document.querySelector('.lpv-canvas-host').dataset.phoneTilt; }, beta);
+  assert.equal(await tilt(90), '90');
+  assert.equal(await tilt(0), '0');
+  assert.equal(await page.$eval('.lpv-canvas-host', (el) => el.dataset.motionTracking), 'picture', 'Motion events while the picture is in view keep picture tracking');
   await click('Home'); await page.waitForSelector('.lpv-start');
   console.log('PASS: Camera view locks onto the real picture after the scan and follows it');
   // Fake-camera Chrome flags can override browser permission settings. Reject the
@@ -214,8 +225,8 @@ try {
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Camera denied for test', 'NotAllowedError'); };
   });
-  await click('Scan image'); await status('Use the camera');
-  await click('Use camera'); await status('Camera access was blocked');
+  await click('Scan image'); await status('Camera access was blocked');
+  assert.equal(await page.$eval('.lpv-scan-card .lpv-btn-row', (el) => el.hidden), false, 'After a failure the camera/upload choice comes back');
   assert(await disabled());
   assert.equal(await page.$eval('button::-p-text(Upload picture)', (button) => button.disabled), false);
   await click('Close');

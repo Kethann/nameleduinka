@@ -109,6 +109,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const [draggingFile, setDraggingFile] = useState(false);
   const [scanning, setScanning] = useState(!creator);
   const [matchFile, setMatchFile] = useState(initialFile);
+  // From the start page's Scan image the camera opens at once; later scans offer camera or upload.
+  const [autoCamera, setAutoCamera] = useState(!creator && !initialFile);
   const [opened, setOpened] = useState(creator);
   const [savedDrafts, setSavedDrafts] = useState<Draft[]>([]);
   const [savedId, setSavedId] = useState<string>();
@@ -531,13 +533,14 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         <CameraScanOverlay
           allowUpload
           initialFile={matchFile}
+          autoCamera={autoCamera}
           onPrepareScene={async () => {
             const controller = controllerRef.current;
             if (!controller) throw new Error('The gallery is not ready. Please try again.');
             await controller.warmUp();
           }}
           onExperience={async (ready) => { await handleExperience(ready); setOpened(true); }}
-          onClose={() => { setScanning(false); setMatchFile(undefined); if (!creator && !experienceRef.current) onHome?.(); }}
+          onClose={() => { setScanning(false); setMatchFile(undefined); setAutoCamera(false); if (!creator && !experienceRef.current) onHome?.(); }}
         />
       )}
 

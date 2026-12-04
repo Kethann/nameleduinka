@@ -22,6 +22,7 @@ import {
 } from './artworkAnalyzer';
 import { MediaDepthQueue } from './mediaQueue';
 import { deviceQuaternion, screenAngle } from '../../../room/orientation';
+import { levelMap, poseMap, tiltDegrees } from './sensorFusion';
 import { WallMessage } from './wallMessage';
 import { cameraFromPoster, liveFeedFov } from './posterPose';
 import {
@@ -776,12 +777,13 @@ export function createGalleryVfx(
 
   // Gyroscope fallback when the scanned picture is out of view (rotation only).
   let sensorQ: THREE.Quaternion | null = null;
-  let sensorRef: THREE.Quaternion | null = null;
-  let sensorBase: THREE.Quaternion | null = null;
+  // galleryCamera = map × phone. `pictureMap` is learnt from the tracked picture (exact for any placement);
+  // `sensorMap` is the map in use while the gyroscope alone drives the view (null = not in use).
+  let pictureMap: THREE.Quaternion | null = null;
+  let sensorMap: THREE.Quaternion | null = null;
   let lastSensorAt = 0;
-  const sensorDelta = new THREE.Quaternion();
-  const sensorInverse = new THREE.Quaternion();
   const sensorTarget = new THREE.Quaternion();
+  const mapSample = new THREE.Quaternion();
   // Poster tracking: while the real picture is in view, the 3D camera copies the real camera,
   // so the canvas sits on the picture and the layers keep true depth around it.
   let liveFeed: HTMLVideoElement | null = null;
@@ -805,10 +807,11 @@ export function createGalleryVfx(
     if (e.alpha === null || e.beta === null || e.gamma === null) return;
     sensorQ = deviceQuaternion(e.alpha, e.beta, e.gamma, screenAngle(), sensorQ ?? new THREE.Quaternion());
     lastSensorAt = performance.now();
+    container.dataset.phoneTilt = tiltDegrees(sensorQ).toFixed(0);
   };
   window.addEventListener('deviceorientation', onOrientation);
   const stopSensing = () => {
-    sensorRef = null; sensorBase = null;
+    sensorMap = null;
     controls.enabled = true;
     // Keep looking where the phone pointed, so dragging continues without a jump.
     const look = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
@@ -1025,14 +1028,21 @@ export function createGalleryVfx(
         // Glide in on the first lock, then follow tightly (the tracker already smooths jitter).
         const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(6, 30, poseLock));
         camera.position.lerp(posePos, follow);
-        camera.quaternion.slerp(poseQuat, follow);
+        if (sensorQ && now - lastSensorAt < 300) {
+          // Fuse: the gyroscope gives instant, smooth turns; the picture keeps correcting the link
+          // between the phone and the gallery (learnt slowly, so tracker jitter is averaged out).
+          poseMap(poseQuat, sensorQ, mapSample);
+          if (!pictureMap) pictureMap = mapSample.clone();
+          else pictureMap.slerp(mapSample, poseLock < 1 ? 0.35 : 1 - Math.exp(-dt * 4));
+          sensorTarget.copy(pictureMap).multiply(sensorQ);
+          camera.quaternion.slerp(poseLock < 1 ? poseQuat : sensorTarget, follow);
+          // Ready to hand over to the gyroscope alone, from this exact link, if the picture leaves the view.
+          sensorMap = pictureMap;
+        } else {
+          camera.quaternion.slerp(poseQuat, follow);
+        }
         controls.enabled = false;
         container.dataset.motionTracking = 'picture';
-        if (sensorQ) {
-          // Ready to hand over to the gyroscope from this pose if the picture leaves the view.
-          sensorRef = (sensorRef ?? new THREE.Quaternion()).copy(sensorQ);
-          sensorBase = (sensorBase ?? new THREE.Quaternion()).copy(poseQuat);
-        }
       }
     }
     if (!tracked) poseLock = 0;
@@ -1040,22 +1050,21 @@ export function createGalleryVfx(
     if (tracked) {
       // The tracker drives the camera.
     } else if (sensing && sensorQ) {
-      if (!sensorRef) {
-        sensorRef = sensorQ.clone();
-        sensorBase = camera.quaternion.clone();
+      if (!sensorMap) {
+        // After a picture lock, keep its exact link; with no picture yet, follow gravity like a level.
+        sensorMap = pictureMap ? pictureMap.clone() : levelMap(camera.quaternion, sensorQ);
         controls.enabled = false;
       }
       container.dataset.motionTracking = 'gyro';
-      // Pure rotation: the content stays put in the world while the phone turns.
-      sensorDelta.copy(sensorQ).multiply(sensorInverse.copy(sensorRef).invert());
-      sensorTarget.copy(sensorDelta).multiply(sensorBase!);
+      // Pure rotation, applied in the phone's own frame: the content stays put whatever way the picture lies.
+      sensorTarget.copy(sensorMap).multiply(sensorQ);
       camera.quaternion.slerp(sensorTarget, 1 - Math.exp(-dt * 30));
     } else if (viewMode === 'camera' && heldPose) {
       // Hold still where the picture was last seen; dragging takes over without a jump.
       if (!controls.enabled) stopSensing();
       container.dataset.motionTracking = 'held';
     } else {
-      if (sensorRef || controls.enabled === false) stopSensing();
+      if (sensorMap || controls.enabled === false) stopSensing();
       controls.update();
     }
     if (viewMode === 'hand') clampCameraInsideRoom();
@@ -1119,8 +1128,8 @@ export function createGalleryVfx(
       const hand = mode === 'hand';
       applyRoomVisibility();
       container.dataset.viewMode = mode;
-      if (sensorRef) stopSensing();
-      posterWorld = null; poseLock = 0; heldPose = false;
+      if (sensorMap) stopSensing();
+      posterWorld = null; poseLock = 0; heldPose = false; pictureMap = null;
       liveFov = 0; updateFov();
       // Start the live overlay front-on; touch drag remains available in both modes.
       if (!hand) {

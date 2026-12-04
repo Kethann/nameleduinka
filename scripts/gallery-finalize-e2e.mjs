@@ -271,9 +271,7 @@ try {
   await page.click('.lpv-director a[href="#/"]');
   await page.waitForSelector('.lpv-start');
   assert(await page.evaluate(() => window.sameStream.getTracks().every((track) => track.readyState === 'ended')));
-  await click('Scan image');
-  await page.waitForFunction(() => document.querySelector('.lpv-scan-status')?.textContent.includes('Use the camera'));
-  await click('Use camera');
+  await click('Scan image'); // the camera opens straight away
   await page.waitForFunction(() => document.querySelector('.lpv-scan-status')?.textContent.includes('Ready to experience'), { timeout: 120000 });
   assert.equal(await page.$eval('.lpv-scan-card strong', (el) => el.textContent), 'A finalized memory');
   await click('Experience it');
