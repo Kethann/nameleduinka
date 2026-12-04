@@ -22,7 +22,7 @@ import {
 } from './artworkAnalyzer';
 import { MediaDepthQueue } from './mediaQueue';
 import { deviceQuaternion, screenAngle } from '../../../room/orientation';
-import { levelMap, poseMap, tiltDegrees } from './sensorFusion';
+import { cameraNearLimit, levelMap, OneEuroVec3, poseMap, tiltDegrees } from './sensorFusion';
 import { WallMessage } from './wallMessage';
 import { cameraFromPoster, liveFeedFov } from './posterPose';
 import {
@@ -219,6 +219,8 @@ export interface GalleryVfxController {
   setTexts: (texts: GalleryText[]) => void;
   useDemoReel: () => void;
   setPlaying: (playing: boolean) => void;
+  /** Start the experience again from the beginning, playing, with videos rewound. */
+  replay: () => void;
   seek: (progress: number) => void;
   triggerReturnPaint: () => void;
   triggerExtractPaint: () => void;
@@ -784,6 +786,9 @@ export function createGalleryVfx(
   let lastSensorAt = 0;
   const sensorTarget = new THREE.Quaternion();
   const mapSample = new THREE.Quaternion();
+  // Steadies the tracked position: firm when the phone is still, quick when it moves.
+  const posFilter = new OneEuroVec3(1.0, 1.5);
+  const steadyPos = new THREE.Vector3();
   // Poster tracking: while the real picture is in view, the 3D camera copies the real camera,
   // so the canvas sits on the picture and the layers keep true depth around it.
   let liveFeed: HTMLVideoElement | null = null;
@@ -992,8 +997,8 @@ export function createGalleryVfx(
     splatterMat.uniforms.uRoomDim!.value = roomDimFactor;
 
     // Update Marvel-Intro Video/Photo Depth Queue
-    // In Camera view layers start at least 1 unit in front of the real phone, never in the lens.
-    mediaQueue.setNearLimit(viewMode === 'camera' ? camera.position.z - artworkGroup.position.z - 1.0 : Infinity);
+    // In Camera view layers keep a comfortable gap in front of the real phone (scaled to how far it is), never in the lens.
+    mediaQueue.setNearLimit(viewMode === 'camera' ? cameraNearLimit(camera.position.z - artworkGroup.position.z) : Infinity);
     mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing);
 
     // Camera presets & Cinematic Auto-Camera
@@ -1024,10 +1029,12 @@ export function createGalleryVfx(
       if (cameraFromPoster(posterWorld, posterDims, canvasCenterWorld, CANVAS_W * artworkGroup.scale.x, posePos, poseQuat)) {
         tracked = true;
         heldPose = true;
+        if (poseLock === 0) posFilter.reset();
         poseLock = Math.min(1, poseLock + dt / 0.45);
         // Glide in on the first lock, then follow tightly (the tracker already smooths jitter).
         const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(6, 30, poseLock));
-        camera.position.lerp(posePos, follow);
+        posFilter.filter(posePos, dt, steadyPos);
+        camera.position.lerp(steadyPos, poseLock < 1 ? follow : 1);
         if (sensorQ && now - lastSensorAt < 300) {
           // Fuse: the gyroscope gives instant, smooth turns; the picture keeps correcting the link
           // between the phone and the gallery (learnt slowly, so tracker jitter is averaged out).
@@ -1076,6 +1083,7 @@ export function createGalleryVfx(
       container.dataset.pictureHide = pictureHide.toFixed(2);
       container.dataset.cameraPos = camera.position.toArray().map((v) => v.toFixed(2)).join(',');
       container.dataset.cameraFov = camera.fov.toFixed(1);
+      container.dataset.progress = progress.toFixed(3);
       const phase = getPhaseInfo(progress);
       onHudUpdate({
         progress,
@@ -1268,10 +1276,17 @@ export function createGalleryVfx(
     setPlaying(p: boolean) {
       mediaQueue.setPlaying(p);
       playing = p;
-      if (p && progress >= 0.99) {
-        progress = 0;
-        holding = false;
-      }
+      // Play always moves on: past the halfway hold (the viewer has no Return Paint), or from the start once finished.
+      if (p) holding = false;
+      if (p && progress >= 0.99) progress = 0;
+    },
+
+    replay() {
+      progress = 0;
+      holding = false;
+      playing = true;
+      mediaQueue.setPlaying(true);
+      mediaQueue.restart();
     },
 
     seek(p: number) {

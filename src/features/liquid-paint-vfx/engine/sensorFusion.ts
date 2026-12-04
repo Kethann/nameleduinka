@@ -46,3 +46,31 @@ export function tiltDegrees(sensor: THREE.Quaternion): number {
   forward.set(0, 0, -1).applyQuaternion(sensor);
   return THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(-forward.y, -1, 1)));
 }
+
+/**
+ * One Euro filter for the tracked camera position (Casiez et al. 2012): it
+ * smooths hard while the phone is still (no shake from tracker noise) and
+ * opens up as it moves (no lag). Units: gallery units and seconds.
+ */
+export class OneEuroVec3 {
+  private value: THREE.Vector3 | null = null;
+  private readonly speed = new THREE.Vector3();
+  private readonly raw = new THREE.Vector3();
+  constructor(private readonly minCutoff = 1.0, private readonly beta = 1.5, private readonly speedCutoff = 1.0) {}
+
+  reset(): void { this.value = null; this.speed.set(0, 0, 0); }
+
+  filter(input: THREE.Vector3, dt: number, out = new THREE.Vector3()): THREE.Vector3 {
+    if (!this.value || !(dt > 0)) { this.value = input.clone(); this.speed.set(0, 0, 0); return out.copy(input); }
+    const alpha = (cutoff: number) => { const tau = 1 / (2 * Math.PI * cutoff); return 1 / (1 + tau / dt); };
+    this.raw.copy(input).sub(this.value).divideScalar(dt);
+    this.speed.lerp(this.raw, alpha(this.speedCutoff));
+    this.value.lerp(input, alpha(this.minCutoff + this.beta * this.speed.length()));
+    return out.copy(this.value);
+  }
+}
+
+/** How close (gallery z) flying layers may come in Camera view: never nearer than 45% of the way to the phone, nor 0.6 units from the lens. */
+export function cameraNearLimit(cameraDistance: number): number {
+  return cameraDistance - Math.max(0.6, cameraDistance * 0.45);
+}

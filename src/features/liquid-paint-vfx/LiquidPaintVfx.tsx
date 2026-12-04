@@ -549,6 +549,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         hud={hud}
         onTogglePlay={() => controllerRef.current?.setPlaying(!(hud.playing && !hud.holding))}
         onSeek={(p) => controllerRef.current?.seek(p)}
+        onReplay={() => controllerRef.current?.replay()}
         onReturnPaint={() => controllerRef.current?.triggerReturnPaint()}
         onExtractPaint={() => controllerRef.current?.triggerExtractPaint()}
         onOpenScanner={openScanner}

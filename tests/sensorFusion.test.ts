@@ -54,3 +54,29 @@ describe('phone motion for any picture placement', () => {
     expect(Math.abs(THREE.MathUtils.radToDeg(headingOf(downTurned) - headingOf(down)))).toBeCloseTo(30, 0);
   });
 });
+
+describe('steady tracking and comfortable distance', () => {
+  it('removes tracker shake while still, and follows real movement without lagging behind', async () => {
+    const { OneEuroVec3 } = await import('../src/features/liquid-paint-vfx/engine/sensorFusion');
+    let seed = 5; const noise = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647 - 0.5) * 0.04; };
+    const still = new OneEuroVec3();
+    const outs: THREE.Vector3[] = [];
+    for (let i = 0; i < 240; i++) outs.push(still.filter(new THREE.Vector3(1 + noise(), 2 + noise(), 3 + noise()), 1 / 60));
+    const tail = outs.slice(120);
+    const spread = Math.max(...tail.map((v) => v.x)) - Math.min(...tail.map((v) => v.x));
+    expect(spread).toBeLessThan(0.04 * 0.35); // far steadier than the raw ±0.02 noise
+    // Moving at 1 unit/s: stays within a few centimetres-equivalent of the real position.
+    const moving = new OneEuroVec3();
+    let last = new THREE.Vector3();
+    for (let i = 0; i < 120; i++) last = moving.filter(new THREE.Vector3(i / 60, 0, 0), 1 / 60);
+    expect(119 / 60 - last.x).toBeLessThan(0.12);
+  });
+  it('keeps flying layers a sensible distance in front of the phone, near or far', async () => {
+    const { cameraNearLimit } = await import('../src/features/liquid-paint-vfx/engine/sensorFusion');
+    for (const d of [0.8, 1.5, 3, 6]) {
+      const gap = d - cameraNearLimit(d);
+      expect(gap).toBeGreaterThanOrEqual(0.6);
+      expect(gap).toBeGreaterThanOrEqual(d * 0.45 - 1e-9);
+    }
+  });
+});

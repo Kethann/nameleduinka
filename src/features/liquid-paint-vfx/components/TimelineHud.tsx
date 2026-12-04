@@ -9,6 +9,7 @@ interface TimelineHudProps {
   onReturnPaint: () => void;
   onExtractPaint: () => void;
   onOpenScanner: () => void;
+  onReplay: () => void;
   onHome?: () => void;
 }
 
@@ -20,6 +21,7 @@ export function TimelineHud({
   onReturnPaint,
   onExtractPaint,
   onOpenScanner,
+  onReplay,
   onHome,
 }: TimelineHudProps) {
   const isSettled = hud.progress >= 0.96 || hud.progress <= 0.06;
@@ -35,7 +37,7 @@ export function TimelineHud({
         <button type="button" className="lpv-btn-sm" onClick={onTogglePlay}>
           {hud.playing && !hud.holding ? 'Pause' : 'Play'}
         </button>
-        <button type="button" className="lpv-btn-sm" onClick={() => onSeek(0)}>Replay</button>
+        <button type="button" className="lpv-btn-sm" onClick={onReplay}>Replay</button>
       </div>
     </>
   );

@@ -75,6 +75,19 @@ try {
     throw error;
   });
   await page.screenshot({ path: '.e2e/gallery-viewer-desktop.png' });
+  // Viewer Pause / Play / Replay really control the experience.
+  const progressNow = () => page.$eval('.lpv-canvas-host', (el) => Number(el.dataset.progress));
+  const settle = () => new Promise((r) => setTimeout(r, 400));
+  await click('Pause'); await settle();
+  const paused = await progressNow(); await settle();
+  assert.equal(await progressNow(), paused, 'Pause stops the timeline');
+  await page.waitForSelector('.lpv-viewer-playback button::-p-text(Play)');
+  await click('Play'); await settle();
+  assert(await progressNow() > paused, 'Play resumes the timeline');
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 1500)));
+  await click('Replay'); await settle();
+  assert(await progressNow() < 0.06, 'Replay starts again from the beginning');
+  assert(await page.$('.lpv-viewer-playback button::-p-text(Pause)'), 'Replay plays straight away');
   await page.setViewport({ width: 390, height: 844 });
   assert(await page.$eval('.lpv-viewer-nav', (el) => {
     const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth;

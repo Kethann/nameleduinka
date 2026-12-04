@@ -137,7 +137,7 @@ export class MediaDepthQueue {
     }
 
     const geom = new THREE.PlaneGeometry(1, 1, 1, 1);
-    const smokeGeom = createLayerSmokeGeometry(this.lowTier ? 8 : 14);
+    const smokeGeom = createLayerSmokeGeometry(this.lowTier ? 16 : 34);
     for (let i = 0; i < this.slotCount; i++) {
       const mat = createLayerShaderMaterial(this.demos[0]!.texture, this.lowTier);
       const mesh = new THREE.Mesh(geom, mat);
@@ -192,6 +192,11 @@ export class MediaDepthQueue {
   setNearLimit(z: number): void { this.nearLimit = z; }
   setUnmuteVideo(unmute: boolean): void { this.unmuteVideo = unmute; this.updateVideoAudio(); }
   setPlaying(playing: boolean): void { this.playing = playing; this.syncPlayback(); }
+  /** Rewind every clip to its first frame (Replay). */
+  restart(): void {
+    for (const c of this.clips) { try { c.video.currentTime = 0; } catch { /* not seekable yet */ } }
+    this.syncPlayback();
+  }
   setSuspended(suspended: boolean): void { this.suspended = suspended; this.syncPlayback(); }
 
   /** 'demo' only while nothing has been uploaded; any video, picture or text makes it 'media'. */

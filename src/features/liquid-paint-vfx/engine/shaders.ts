@@ -659,10 +659,36 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
 export const LAYER_PAD = 0.24;
 
 /**
- * Real 3D smoke around a flying layer: camera-facing puffs sitting on the layer's
- * edge at different depths, so the smoke keeps its volume when the view orbits.
- * Each puff takes its colour from the picture or video just inside that spot of the edge.
+ * Real 3D smoke frame around a flying layer, like smoke billowing round the
+ * border of a photo: camera-facing puffs at different depths (so the frame keeps
+ * its volume when the view orbits), denser and lower along the bottom, extending
+ * out past the edge. A few thinner wisps reach a little way in over the edge at
+ * random spots; the middle of the picture or video stays clear. Each puff takes
+ * its colour from the media at its own spot, live for videos.
  */
+export interface LayerSmokeLayout { side: number; out: number; wisp: boolean; u: number; v: number }
+export function layerSmokeLayout(count: number): LayerSmokeLayout[] {
+  const rnd = (n: number) => { const x = Math.sin(n * 91.345 + 7.13) * 43758.5453; return x - Math.floor(x); };
+  // Share of puffs per side: bottom pools the most smoke, then top, then the two sides.
+  const share = [0.34, 0.2, 0.26, 0.2]; // bottom, right, top, left
+  const perSide = share.map((s) => Math.max(1, Math.round(count * s)));
+  while (perSide.reduce((a, b) => a + b, 0) > count) perSide[perSide.indexOf(Math.max(...perSide))]! -= 1;
+  while (perSide.reduce((a, b) => a + b, 0) < count) perSide[0]! += 1;
+  const out: LayerSmokeLayout[] = [];
+  let i = 0;
+  perSide.forEach((n, side) => {
+    for (let k = 0; k < n; k++, i++) {
+      const f = THREE.MathUtils.clamp((k + 0.5 + (rnd(i) - 0.5) * 0.8) / n, 0.02, 0.98);
+      const [u, v] = side === 0 ? [f, 0] : side === 1 ? [1, f] : side === 2 ? [1 - f, 1] : [0, 1 - f];
+      // About one in five reaches inward as a thin wisp; the rest build the frame outside.
+      const wisp = rnd(i + 71) < 0.2;
+      const reach = side === 0 ? 0.03 + rnd(i + 11) * 0.15 : 0.01 + rnd(i + 11) * 0.11;
+      out.push({ side, u, v, wisp, out: wisp ? -(0.02 + rnd(i + 13) * 0.06) : reach });
+    }
+  });
+  return out;
+}
+
 export function createLayerSmokeGeometry(count: number): THREE.InstancedBufferGeometry {
   const base = new THREE.PlaneGeometry(1, 1);
   const geo = new THREE.InstancedBufferGeometry();
@@ -671,18 +697,15 @@ export function createLayerSmokeGeometry(count: number): THREE.InstancedBufferGe
   geo.setAttribute('uv', base.getAttribute('uv'));
   const edge = new Float32Array(count * 2);
   const normal = new Float32Array(count * 2);
-  const misc = new Float32Array(count * 4); // out, depth, seed, size
-  const rnd = (n: number) => { const x = Math.sin(n * 91.345 + 7.13) * 43758.5453; return x - Math.floor(x); };
-  for (let i = 0; i < count; i++) {
-    // Walk the rectangle's perimeter so every side gets smoke.
-    const t = (i + rnd(i) * 0.6) / count * 4;
-    const side = Math.floor(t) % 4;
-    const f = t - Math.floor(t);
-    const [u, v, nx, ny] = side === 0 ? [f, 0, 0, -1] : side === 1 ? [1, f, 1, 0] : side === 2 ? [1 - f, 1, 0, 1] : [0, 1 - f, -1, 0];
-    edge.set([u, v], i * 2);
-    normal.set([nx, ny], i * 2);
-    misc.set([0.01 + rnd(i + 11) * 0.09, (rnd(i + 23) - 0.5) * 0.5, rnd(i + 37), 0.55 + rnd(i + 51) * 0.6], i * 4);
-  }
+  const misc = new Float32Array(count * 4); // out (negative = wisp inside), depth, seed, size
+  const rnd = (n: number) => { const x = Math.sin(n * 53.17 + 3.71) * 24634.6345; return x - Math.floor(x); };
+  layerSmokeLayout(count).forEach((puff, i) => {
+    const [nx, ny] = [[0, -1], [1, 0], [0, 1], [-1, 0]][puff.side]!;
+    edge.set([puff.u, puff.v], i * 2);
+    normal.set([nx!, ny!], i * 2);
+    const size = puff.wisp ? 0.35 + rnd(i + 5) * 0.3 : (puff.side === 0 ? 0.75 : 0.6) + rnd(i + 5) * 0.55;
+    misc.set([puff.out, (rnd(i + 23) - 0.5) * (puff.wisp ? 0.25 : 0.7), rnd(i + 37), size], i * 4);
+  });
   geo.setAttribute('aEdge', new THREE.InstancedBufferAttribute(edge, 2));
   geo.setAttribute('aNormal', new THREE.InstancedBufferAttribute(normal, 2));
   geo.setAttribute('aMisc', new THREE.InstancedBufferAttribute(misc, 4));
@@ -719,13 +742,17 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
       varying vec2 vUv;
       varying vec2 vSample;
       varying float vSeed;
+      varying float vWisp;
       void main() {
         vUv = uv;
+        vWisp = step(aMisc.x, 0.0);
         float seed = fract(aMisc.z + uSeed * 0.37);
         vSeed = seed;
         float t = uTime * (0.18 + seed * 0.2) + seed * 6.2831;
-        // Drift out from the edge and upward, breathing in and out of the layer.
-        vec2 m = aEdge + aNormal * aMisc.x * (1.0 + 0.6 * sin(t)) + vec2(0.0, 0.025 * sin(t * 0.7));
+        // Drift out from the edge and upward, breathing in and out of the layer. Wisps creep along the edge inside it.
+        float breathe = vWisp > 0.5 ? 1.0 + 0.35 * sin(t) : 1.0 + 0.6 * sin(t);
+        vec2 along = aNormal.yx * vec2(-1.0, 1.0) * 0.04 * sin(t * 0.6) * vWisp;
+        vec2 m = aEdge + aNormal * aMisc.x * breathe + along + vec2(0.0, 0.025 * sin(t * 0.7) + 0.02 * max(0.0, -aNormal.y) * (0.5 + 0.5 * sin(t * 0.45)));
         vec3 local = vec3((m - 0.5) / uSpan, aMisc.y * (0.8 + 0.3 * sin(t * 0.5)));
         vec4 center = modelMatrix * vec4(local, 1.0);
         vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
@@ -733,8 +760,8 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         float rot = seed * 6.2831 + uTime * (seed - 0.5) * 0.3;
         vec2 rp = mat2(cos(rot), sin(rot), -sin(rot), cos(rot)) * position.xy;
         float size = uSize * aMisc.w * (1.0 + 0.12 * sin(t * 1.3));
-        // Sample the media just inside this spot of the edge, sliding slowly along it.
-        vSample = clamp(aEdge - aNormal * 0.05 + aNormal.yx * 0.03 * sin(t * 0.4), 0.02, 0.98);
+        // Colour from the media at this spot: just inside the edge for the frame, right underneath for a wisp.
+        vSample = clamp(vWisp > 0.5 ? m - aNormal * 0.02 : aEdge - aNormal * 0.05 + aNormal.yx * 0.03 * sin(t * 0.4), 0.02, 0.98);
         gl_Position = projectionMatrix * viewMatrix * vec4(center.xyz + (camRight * rp.x + camUp * rp.y) * size, 1.0);
       }
     `,
@@ -750,6 +777,7 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
       varying vec2 vUv;
       varying vec2 vSample;
       varying float vSeed;
+      varying float vWisp;
 
       ${NOISE_GLSL}
 
@@ -757,22 +785,34 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         vec2 p = vUv * 2.0 - 1.0;
         float r = length(p);
         if (r > 1.0 || uVisibility < 0.01) discard;
+        vec2 drift = vec2(vSeed * 9.0, -uTime * 0.1);
         #ifdef LOW_TIER
-          float f = fbm4(p * 1.6 + vec2(vSeed * 9.0, -uTime * 0.12));
+          float f = fbm4(p * 1.6 + drift);
+          float lit = 0.5;
         #else
-          vec2 q = vec2(fbm4(p * 1.5 + vec2(vSeed * 9.0, -uTime * 0.1)), fbm4(p * 1.5 + vec2(4.2, vSeed * 5.0 + uTime * 0.08)));
-          float f = fbm4(p * 2.0 + q * 1.4);
+          // Domain-warped noise curls the smoke; "billows" (1 - |2n - 1|) give it the rolling, cauliflower edges.
+          vec2 q = vec2(fbm4(p * 1.5 + drift), fbm4(p * 1.5 + vec2(4.2, vSeed * 5.0 + uTime * 0.08)));
+          float n = fbm4(p * 2.0 + q * 1.6);
+          float billow = 1.0 - abs(n * 2.0 - 1.0);
+          float f = mix(n, billow, 0.45);
+          // Light from above: billow tops a little brighter, undersides a little deeper (no extra noise pass).
+          float lit = clamp(0.5 + p.y * 0.3 + (billow - 0.5) * 0.7, 0.0, 1.0);
         #endif
-        float density = smoothstep(0.25, 0.8, f * smoothstep(1.0, 0.2, r) * 1.4);
+        float falloff = smoothstep(1.0, 0.15, r);
+        float density = vWisp > 0.5
+          ? smoothstep(0.42, 0.78, f * falloff * 1.5)      // thin, broken wisps over the edge
+          : smoothstep(0.22, 0.75, f * falloff * 1.45);    // fuller billows making the frame
         float envelope = smoothstep(0.0, 0.12, uProgress) * (1.0 - smoothstep(0.78, 1.0, uProgress));
-        float alpha = density * envelope * uVisibility * uAmount * 0.5;
+        float alpha = density * envelope * uVisibility * uAmount * mix(0.46, 0.3, vWisp);
         if (alpha < 0.004) discard;
         vec3 c = texture2D(uTex, vSample).rgb;
         if (uIsVideo > 0.5) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
         c = mix(c, uColor, uHasAlpha);
-        // Thick parts slightly deeper, thin wisps slightly lighter: still the media's own colour.
-        c *= mix(0.75, 1.2, f);
-        gl_FragColor = vec4(c, min(alpha, 0.7));
+        // Keep the media's own hue; lift near-black a touch so smoke from dark edges still reads as smoke.
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = c * (1.0 + 0.8 * (1.0 - smoothstep(0.0, 0.2, luma))) + 0.025;
+        c *= mix(0.78, 1.22, lit) * mix(0.9, 1.1, f);
+        gl_FragColor = vec4(c, min(alpha, 0.68));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

@@ -145,3 +145,23 @@ describe('mixed layers', () => {
     expect(wrapLayerText('abcdefghijkl', 5)).toEqual(['abcde', 'fghij', 'kl']);
   });
 });
+
+describe('smoke frame around each layer', () => {
+  for (const count of [16, 34]) {
+    it(`builds a full frame with more smoke at the bottom and a few wisps over the edge (${count} puffs)`, async () => {
+      const { layerSmokeLayout } = await import('../src/features/liquid-paint-vfx/engine/shaders');
+      const puffs = layerSmokeLayout(count);
+      expect(puffs).toHaveLength(count);
+      const perSide = [0, 1, 2, 3].map((side) => puffs.filter((p) => p.side === side).length);
+      expect(Math.min(...perSide)).toBeGreaterThan(1); // every side has smoke
+      expect(perSide[0]).toBe(Math.max(...perSide)); // the bottom pools the most
+      const wisps = puffs.filter((p) => p.wisp);
+      expect(wisps.length).toBeGreaterThan(0);
+      expect(wisps.length).toBeLessThan(count * 0.4);
+      // Wisps only creep in a little: the middle of the picture or video stays clear.
+      for (const w of wisps) expect(w.out).toBeGreaterThanOrEqual(-0.08);
+      for (const p of puffs.filter((x) => !x.wisp)) expect(p.out).toBeGreaterThan(0);
+      for (const p of puffs) { expect(p.u).toBeGreaterThanOrEqual(0); expect(p.u).toBeLessThanOrEqual(1); expect(p.v).toBeGreaterThanOrEqual(0); expect(p.v).toBeLessThanOrEqual(1); }
+    });
+  }
+});
