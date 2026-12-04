@@ -78,6 +78,8 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 - **Engine:** `engine/roomDecor.ts` (`RoomDecorLayer`) lives in the three.js scene (VR-ready), so items stay around the picture in Camera view; hidden for objects. Textures are downscaled to 2048 px (1024 on low tier) for phones and tablets.
 - **Camera view:** no 3D frame or mat, and the empty letterbox bars are see-through (`uArtRect`). Room dimming applies only to the 3D Hand room; the camera feed and its lighting are never dimmed.
 - **Scan:** the coloured ring around the camera view is removed (it was distracting); the smooth progress bar stays.
+- **Old projects:** projects saved before this have no `gallery.decor` or `roomDecor`. Every reader falls back to `[]` (`resolveManifest`, `draftsToManifest`, `exportPack`, `handleExperience`). Missing that broke the live `/api/library` (503), and with it scanning, for one deploy (6211d3b7); fixed in 861fc68.
+- **Released:** commits e5bc22e and 861fc68 pushed (Kethan only); `arx` Worker version 46aa2fdf-2a54-40c3-880f-44dc63d0deda; deployment smoke passed (library, live scan and match, no console errors). `src/ar/patchVerify.ts` (look-alike patch check) was committed with it but is not wired in yet.
 
 **Cinematic dim room, layer depth, ink clouds and film-overlay text (2026-12-04):**
 - **Dim room:** While layers play, the room light drops (`scene.environmentIntensity` follows `roomDimFactor`) and the live camera feed darkens through `--lpv-room-dim`, so the eye goes to the layer frames.
@@ -468,3 +470,4 @@ All entries are from 2026-12-01.
 | (2026-12-04) Dim only in the 3D room while playing, not in Camera | Camera feed filter removed; dim factor stays 1 in Camera view. |
 | (2026-12-04) Camera view: remove the black border blocking the real view | 3D frame hidden in Camera view; letterbox bars transparent. |
 | (2026-12-04) Work on all devices, with quality depending on the device; tablets/iPads optimised | Existing tiering (perfTier, DPR) kept; decor textures capped per tier; creator layout e2e covers phone, tablet and desktop sizes. |
+| (2026-12-04) Scan is not working | Cause: the live library crashed on projects saved before room decoration (missing `decor`), so the scanner had nothing to match. Fallbacks added, a test added, redeployed, live scan verified. |
