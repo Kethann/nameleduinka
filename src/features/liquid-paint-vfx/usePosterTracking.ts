@@ -28,7 +28,8 @@ export function usePosterTracking(
         if (disposed || tracker !== current || index !== tracking.index) return;
         const dims = current.dimensions[index] ?? null;
         controller.current?.setPosterPose(matrix, dims, current.projectionMatrix?.[5]);
-      }, { warmupTolerance: 3, missTolerance: 6 });
+      // Hold the lock through a few blurred frames (a quick hand move), so it does not drop and glide back in.
+      }, { warmupTolerance: 3, missTolerance: 10, filterMinCF: 0.0005, filterBeta: 1200 });
       tracker = current;
       current.start(feed).catch(() => {
         // Tracking is an enhancement: without it the gyroscope and touch drag still work.

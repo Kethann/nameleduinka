@@ -1177,7 +1177,8 @@ export function createGalleryVfx(
         camTargetPos = null;
         camTargetLook = null;
       }
-    } else if (viewMode === 'hand' && settings.cinematicCamera && !userDragging && !reducedMotion.matches) {
+    } else if (viewMode === 'hand' && settings.cinematicCamera && !userDragging && playing && !holding && !reducedMotion.matches) {
+      // Paused or holding: the automatic orbit stops, so the viewer can look around freely.
       const orbitT = elapsed * 0.22;
       const desiredX = Math.sin(orbitT) * 1.45;
       const desiredY = 0.28 + Math.sin(orbitT * 0.7) * 0.22;

@@ -139,7 +139,8 @@ export class MediaDepthQueue {
     this.palette = initialPalette;
     this.lowTier = !!options.lowTier;
     this.slotCount = this.lowTier ? 4 : 6;
-    this.maxImageSide = this.lowTier ? 768 : 1024;
+    // Sharp on large screens (tablets, desktops), still light enough for phones' GPU memory.
+    this.maxImageSide = this.lowTier ? 1280 : 2048;
     const sample = document.createElement('canvas');
     sample.width = 16; sample.height = 16;
     this.sampleCtx = sample.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
@@ -173,12 +174,19 @@ export class MediaDepthQueue {
     this.rebuildItems();
   }
 
-  private canvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  private canvasTexture(canvas: HTMLCanvasElement, crisp = false): THREE.CanvasTexture {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
-    tex.generateMipmaps = false;
+    if (crisp) {
+      // Photos and text stay sharp and free of shimmer when small, far away or seen at an angle.
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = this.lowTier ? 2 : 8;
+    } else {
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+    }
     return tex;
   }
 
@@ -287,9 +295,11 @@ export class MediaDepthQueue {
         cleanup();
         const texture = new THREE.VideoTexture(video);
         texture.colorSpace = THREE.SRGBColorSpace;
-        texture.minFilter = THREE.LinearFilter;
         texture.magFilter = THREE.LinearFilter;
-        texture.generateMipmaps = false;
+        // Capable devices filter video like photos (no shimmer on a small or tilted layer); phones keep it cheap.
+        texture.minFilter = this.lowTier ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter;
+        texture.generateMipmaps = !this.lowTier;
+        texture.anisotropy = this.lowTier ? 1 : 4;
         resolve({ clip, video, texture, color: new THREE.Color(0xd99b52) });
       };
       const cancel = () => {
@@ -369,7 +379,7 @@ export class MediaDepthQueue {
     canvas.height = Math.max(1, Math.round(h0 * scale));
     canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
     const info = sampleImageInfo(image, this.sampleCtx);
-    return { key, canvas, texture: this.canvasTexture(canvas), aspect: w0 / h0, hasAlpha: info.hasAlpha, color: info.color };
+    return { key, canvas, texture: this.canvasTexture(canvas, true), aspect: w0 / h0, hasAlpha: info.hasAlpha, color: info.color };
   }
 
   private pictureFromText(key: string, layer: GalleryText): PictureResource {
@@ -409,7 +419,7 @@ export class MediaDepthQueue {
       draw(size * 0.45, layer.color); // soft coloured glow
       draw(0, typewriter ? layer.color : '#ffffff'); // crisp letters
     }
-    return { key, canvas, texture: this.canvasTexture(canvas), aspect: canvas.width / canvas.height, hasAlpha: true, color };
+    return { key, canvas, texture: this.canvasTexture(canvas, true), aspect: canvas.width / canvas.height, hasAlpha: true, color };
   }
 
   // ---- queue ------------------------------------------------------------------

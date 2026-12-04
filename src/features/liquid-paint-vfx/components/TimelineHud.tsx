@@ -30,14 +30,14 @@ export function TimelineHud({
   if (!creator) return (
     <>
       <nav className="lpv-viewer-nav" aria-label="Viewer">
-        <button type="button" className="lpv-btn-sm" onClick={onHome}>Home</button>
-        <button type="button" className="lpv-btn-action" onClick={onOpenScanner}>Scan picture</button>
+        <button type="button" className="lpv-btn-sm" onClick={onHome}><Icon name="home" size={16} />Home</button>
+        <button type="button" className="lpv-btn-action" onClick={onOpenScanner}><Icon name="scan" size={16} />Scan picture</button>
       </nav>
       <div className="lpv-viewer-playback" role="region" aria-label="Experience playback">
         <button type="button" className="lpv-btn-sm" onClick={onTogglePlay}>
-          {hud.playing && !hud.holding ? 'Pause' : 'Play'}
+          <Icon name={hud.playing && !hud.holding ? 'pause' : 'play'} size={16} />{hud.playing && !hud.holding ? 'Pause' : 'Play'}
         </button>
-        <button type="button" className="lpv-btn-sm" onClick={onReplay}>Replay</button>
+        <button type="button" className="lpv-btn-sm" onClick={onReplay}><Icon name="replay" size={16} />Replay</button>
       </div>
     </>
   );
@@ -52,7 +52,7 @@ export function TimelineHud({
           onClick={onTogglePlay}
           aria-label={hud.playing && !hud.holding ? 'Pause timeline' : 'Play timeline'}
         >
-          {hud.playing && !hud.holding ? '❚❚' : '▶'}
+          <Icon name={hud.playing && !hud.holding ? 'pause' : 'play'} size={18} />
         </button>
 
         {isSettled ? (
@@ -65,7 +65,7 @@ export function TimelineHud({
             className={`lpv-btn-action ${hud.holding ? 'pulsing' : ''}`}
             onClick={onReturnPaint}
           >
-            ↺ Return Paint
+            <Icon name="rewind" size={15} /> Return Paint
           </button>
         )}
 

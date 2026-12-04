@@ -1502,3 +1502,17 @@
 .lpv-decor-add button:focus-visible { outline: 2px solid rgba(155, 123, 255, 0.8); outline-offset: 2px; }
 .lpv-decor .lpv-layer-list { margin-bottom: 8px; }
 .lpv-decor textarea { width: 100%; box-sizing: border-box; }
+
+/* Small analysis meter under the scan bar: stage on the left; match accuracy and percentage on the right. */
+.lpv-scan-meter {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 5px 3px 0;
+  font-size: 11px; line-height: 1.2; color: rgba(236, 232, 245, 0.62); font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+}
+.lpv-scan-meter > span:last-child { display: inline-flex; gap: 8px; }
+.lpv-scan-meter b { font-weight: 600; color: rgba(236, 232, 245, 0.85); }
+
+/* Playback and viewer buttons: drawn icons (no text glyphs), evenly spaced beside their label. */
+.lpv-viewer-nav button, .lpv-viewer-playback button, .lpv-playback-bar .lpv-btn-action { gap: 6px; justify-content: center; }
+.lpv-playback-bar .lpv-btn-action { display: inline-flex; align-items: center; }
+.lpv-playback-bar .lpv-btn-icon { display: inline-flex; align-items: center; justify-content: center; }
+.lpv-playback-bar .lpv-btn-icon .lpv-icon, .lpv-viewer-playback .lpv-icon { flex: none; }

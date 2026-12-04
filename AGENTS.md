@@ -71,6 +71,14 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 
 ## Status (update me)
 
+**Pause/Play fixed, look around while paused, sharper pictures, scan meter, drawn icons, steadier lock (2026-12-04):**
+- **Pause/Play:** a tap on the shrunk (idle) controls was dropped, because they grew under the finger mid-tap. `useIdle` now wakes the controls only after the tap (pointerup + 320 ms); a press only keeps them awake. Probed in a phone-emulated browser: every tap now toggles.
+- **Look around while paused:** the automatic orbit stops while paused or holding.
+- **Quality:** photo and text layers are kept at up to 2048 px (1280 on low tier), with mipmaps and anisotropy; video gets mipmaps on capable devices.
+- **Scan meter:** under the bar, the stage (Looking, Analysing, Preparing, Ready) on the left; on the right the progress % and, once found, "match N%" (embedding similarity of the scanned picture to the saved one).
+- **Icons:** play, pause, replay, home and rewind are SVG icons in the shared `Icon` set (no ❚❚ ▶ ↺ glyphs).
+- **Camera lock:** the tracker holds through 10 missed frames (was 6) with a slightly steadier MindAR filter, so quick moves do not drop and re-glide. Needs a real-phone check.
+
 **Room decoration, blend modes, Camera view without frame or dim, no scan ring (2026-12-04):**
 - **Decorate the room** (Look step, `RoomDecorEditor`): framed pictures (black, wood, gold or white finish), PNGs straight on the wall with no border, wall text (serif, bold or handwritten) and objects (plant, wall lamp, shelf, neon ring). One click adds (first free spot beside the picture, `newDecor`), × removes, and the eye hides. No count limit. Data: `settings.roomDecor` (`roomDecorSchema`) plus pictures in `gallery.decor`, saved, published and gifted like photos (`posterPaths`, `referencedPaths`, `draftsToManifest`, `exportPack`). Only the pictures in use are saved (`compactDecor`), so Undo can restore a removed item during the session.
 - **Direct editing in 3D** (creator only, `setDecorEditing`): drag an item to move it, even onto another wall (raycast on the wall planes, `decorFromPoint`). Pinch to resize and twist to turn; on a mouse, scroll resizes and Shift + scroll turns. Picking an item in 3D selects it in the panel. Orbit is paused while an item is held.
@@ -471,3 +479,7 @@ All entries are from 2026-12-01.
 | (2026-12-04) Camera view: remove the black border blocking the real view | 3D frame hidden in Camera view; letterbox bars transparent. |
 | (2026-12-04) Work on all devices, with quality depending on the device; tablets/iPads optimised | Existing tiering (perfTier, DPR) kept; decor textures capped per tier; creator layout e2e covers phone, tablet and desktop sizes. |
 | (2026-12-04) Scan is not working | Cause: the live library crashed on projects saved before room decoration (missing `decor`), so the scanner had nothing to match. Fallbacks added, a test added, redeployed, live scan verified. |
+| (2026-12-04) Pause and play must work; pause and look around | Idle-shrink tap bug fixed; orbit stops while paused. |
+| (2026-12-04) Small analysis meter with % and matching accuracy at the edge of the loading bar | Stage, % and "match N%" under the scan bar. |
+| (2026-12-04) Better image and video quality; device-appropriate | 2048/1280 px, mipmaps and anisotropy per tier. |
+| (2026-12-04) Fix camera tracking lock; redesign icons; audit errors, flicker, permissions, compatibility | Lock holds through brief misses; SVG playback icons; full check and live smoke pass. Real-device tracking feel still to confirm. |

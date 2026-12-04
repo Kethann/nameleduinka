@@ -4,6 +4,7 @@ import { ImageTracker } from '../../../ar/ImageTracker';
 import { matchPicture } from '../../../ar/matchPicture';
 import {
   captureAndPreprocessFrame,
+  cosineSimilarity,
   DEFAULT_ALIGNED_QUAD,
   detectFrameQuadFromRgba,
   extractCompactEmbedding,
@@ -59,6 +60,10 @@ function quadToBracketPaths(q: QuadCorners): string {
   ].join(' ');
 }
 
+const SCAN_STAGE_LABEL: Record<string, string> = {
+  loading: 'Loading library', scanning: 'Looking', matching: 'Analysing', preparing: 'Preparing', ready: 'Ready', opening: 'Opening',
+};
+
 export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false, onPrepareScene, onExperience, onClose }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -85,6 +90,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
   const [message, setMessage] = useState('Loading saved pictures…');
   const [title, setTitle] = useState('');
   const [preview, setPreview] = useState('');
+  /** How closely the scanned picture matches the saved one (0..1), shown beside the progress bar. */
+  const [accuracy, setAccuracy] = useState<number | null>(null);
   const [croppedRgba, setCroppedRgba] = useState<Uint8ClampedArray | null>(null);
   const [quad, setQuad] = useState<QuadCorners>(DEFAULT_ALIGNED_QUAD);
   const [locked, setLocked] = useState(false);
@@ -164,6 +171,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
 
   const begin = () => {
     setGift(null);
+    setAccuracy(null);
     setLocked(false);
     setCroppedRgba(null);
     setQuad(DEFAULT_ALIGNED_QUAD);
@@ -226,6 +234,13 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
     setMessage('Ready to experience.');
   };
 
+  /** Similarity of a scanned picture to the matched saved picture, if its reference is known. */
+  const scoreMatch = (embedding: Float32Array, index: number) => {
+    const id = library.current?.manifest.posters[index]?.id;
+    const ref = refEmbeddings.current.find((r) => r.id === id);
+    if (ref) setAccuracy(Math.max(0, Math.min(1, cosineSimilarity(embedding, ref.vector))));
+  };
+
   const camera = async () => {
     if (!library.current) return;
     const op = begin();
@@ -278,9 +293,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
             const { canvas224, rgba224, embedding } = captureAndPreprocessFrame(video, snapped);
             setCroppedRgba(rgba224);
             setPreview(canvas224.toDataURL('image/jpeg', 0.9));
-            if (refEmbeddings.current.length > 0) {
-              matchByEmbedding(embedding, refEmbeddings.current, 0.65);
-            }
+            scoreMatch(embedding, index);
           } catch {
             /* fallback to prepared poster image */
           }
@@ -313,7 +326,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
         anySignal([op.signal, timeoutSignal(60000)]),
       );
       if (!current(op)) return;
-      if (index === null && refEmbeddings.current.length > 0) {
+      if (refEmbeddings.current.length > 0) {
         // Fallback cosine similarity query on 224x224 normalized embedding
         const url = URL.createObjectURL(file);
         try {
@@ -330,11 +343,14 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
             br: { x: 1, y: 1 },
             bl: { x: 0, y: 1 },
           });
-          const best = matchByEmbedding(embedding, refEmbeddings.current, 0.90);
-          if (best) {
-            const idx = library.current.manifest.posters.findIndex((p) => p.id === best.id);
-            if (idx >= 0) index = idx;
+          if (index === null) {
+            const best = matchByEmbedding(embedding, refEmbeddings.current, 0.90);
+            if (best) {
+              const idx = library.current.manifest.posters.findIndex((p) => p.id === best.id);
+              if (idx >= 0) index = idx;
+            }
           }
+          if (index !== null) scoreMatch(embedding, index);
         } finally {
           URL.revokeObjectURL(url);
         }
@@ -522,6 +538,10 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
           aria-valuenow={Math.round(progress * 100)} hidden={stage === 'idle' || stage === 'error'}>
           <span style={{ transform: `scaleX(${progress})` }} />
         </div>
+        {stage !== 'idle' && stage !== 'error' && <div className="lpv-scan-meter" aria-hidden="true">
+          <span>{SCAN_STAGE_LABEL[stage]}</span>
+          <span>{accuracy !== null && <b title="How closely it matches the saved picture">match {Math.round(accuracy * 100)}%</b>}{stage === 'ready' || stage === 'opening' ? 100 : Math.round(progress * 100)}%</span>
+        </div>}
         <p className={`lpv-scan-status${loadingNow ? ' is-loading' : ''}`} role="status" aria-live="polite">
           {loadingNow ? <><span className="lpv-sr">{message}</span><span className="lpv-scan-word" key={word} aria-hidden="true">{word}…</span></> : message}
         </p>

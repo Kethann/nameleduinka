@@ -17,6 +17,11 @@ const PATHS = {
   video: 'M5.5 6h9A1.5 1.5 0 0 1 16 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 4 16.5v-9A1.5 1.5 0 0 1 5.5 6zM16 10.5l4-2.5v8l-4-2.5',
   text: 'M5 6.5V5h14v1.5M12 5v14M9.5 19h5',
   replace: 'M4 9a8 8 0 0 1 14.3-3.3M20 4v4h-4M20 15a8 8 0 0 1-14.3 3.3M4 20v-4h4',
+  play: 'M8 5.8v12.4a.8.8 0 0 0 1.2.7l9.8-6.2a.8.8 0 0 0 0-1.4L9.2 5.1A.8.8 0 0 0 8 5.8z',
+  pause: 'M8.5 5.5v13M15.5 5.5v13',
+  replay: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4h4',
+  home: 'M4 11l8-6.5 8 6.5M6.5 9.5V19h11V9.5M10 19v-5h4v5',
+  rewind: 'M11 7l-6 5 6 5zM19 7l-6 5 6 5z',
 } as const;
 export type IconName = keyof typeof PATHS;
 
@@ -24,7 +29,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   return (
     <svg className="lpv-icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-      <path d={PATHS[name]} />
+      <path d={PATHS[name]} fill={name === 'play' || name === 'rewind' ? 'currentColor' : 'none'} />
     </svg>
   );
 }
