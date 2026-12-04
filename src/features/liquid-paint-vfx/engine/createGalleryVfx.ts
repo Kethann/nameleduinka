@@ -1337,7 +1337,7 @@ export function createGalleryVfx(
         mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
       }
       if (next.layerOrder) mediaQueue.setLayerOrder(settings.layerOrder);
-      if (next.roomDecor) { roomDecor.setDecor(settings.roomDecor); syncDecorCount(); }
+      if ('roomDecor' in next) { settings.roomDecor = next.roomDecor ?? []; roomDecor.setDecor(settings.roomDecor); syncDecorCount(); }
       if (messageFocused && next.messageSide) focusWallMessage();
       if (['wallMessage', 'messageSide', 'messageInk', 'messageSize', 'wallStyle'].some((key) => key in next)) {
         wallMessage.update(settings);

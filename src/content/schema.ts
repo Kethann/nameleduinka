@@ -207,7 +207,7 @@ export function resolveManifest(m: Manifest, baseUrl: string): Manifest {
       gallery: p.gallery ? { ...p.gallery,
         clips: p.gallery.clips.map((m) => ({ ...m, src: r(m.src) })),
         photos: p.gallery.photos.map((m) => ({ ...m, src: r(m.src) })),
-        decor: p.gallery.decor.map((m) => ({ ...m, src: r(m.src) })),
+        decor: (p.gallery.decor ?? []).map((m) => ({ ...m, src: r(m.src) })),
       } : undefined,
       video: p.video ? { ...p.video, src: r(p.video.src) } : undefined,
       depth: p.depth ? { ...p.depth, src: r(p.depth.src) } : undefined,

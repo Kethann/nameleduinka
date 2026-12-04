@@ -438,7 +438,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const handleExperience = useCallback(async (ready: PreparedGalleryExperience) => {
     const controller = controllerRef.current;
     if (!controller) throw new Error('The gallery is not ready. Please try again.');
-    const nextSettings = ready.poster.gallery?.settings ?? DEFAULT_VFX_SETTINGS;
+    // Projects saved before a setting existed get its default (e.g. no room decoration yet).
+    const stored = ready.poster.gallery?.settings;
+    const nextSettings: VfxSettings = stored ? { ...DEFAULT_VFX_SETTINGS, ...stored, roomDecor: stored.roomDecor ?? [] } : DEFAULT_VFX_SETTINGS;
     controller.updateSettings(nextSettings); setSettings(nextSettings);
     clearHistory();
     editState.current = { settings: nextSettings, title: ready.poster.title, defaultMode: ready.poster.gallery?.defaultMode ?? 'camera' };

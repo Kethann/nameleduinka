@@ -155,7 +155,7 @@ export function draftsToManifest(drafts: Draft[]): { manifest: Manifest; targets
       gallery: p.gallery ? { ...p.gallery,
         clips: p.gallery.clips.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
         photos: p.gallery.photos.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
-        decor: p.gallery.decor.map((m) => ({ ...m, src: blobUrl(d, m.src) })),
+        decor: (p.gallery.decor ?? []).map((m) => ({ ...m, src: blobUrl(d, m.src) })),
       } : undefined,
       video: p.video ? { ...p.video, src: blobUrl(d, p.video.src) } : undefined,
       depth: p.depth && d.files[p.depth.src] ? { ...p.depth, src: blobUrl(d, p.depth.src) } : undefined,

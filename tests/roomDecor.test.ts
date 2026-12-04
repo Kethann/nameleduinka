@@ -90,3 +90,14 @@ describe('dragging room decoration', () => {
     expect(decorFromPoint('back', { x: 99, y: 99, z: 0 })).toEqual({ x: 1, y: 1 });
   });
 });
+
+describe('projects saved before room decoration', () => {
+  it('still resolve for the public library, scanning and gifts (no decor list stored)', async () => {
+    const { resolveManifest } = await import('../src/content/schema');
+    const stored = { id: 'old', title: 'Old', image: 'old/picture.png', aspect: 1, layers: [], room: { items: [] },
+      gallery: { settings: DEFAULT_VFX_SETTINGS, defaultMode: 'camera', mode: 'mixed', clips: [], photos: [], texts: [{ text: 'Hi', style: 'title', color: '#ffffff' }] } };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const out = resolveManifest({ version: 1, targets: 'target.mind', posters: [stored as any] }, 'https://example.com/m/');
+    expect(out.posters[0]!.gallery!.decor).toEqual([]);
+  });
+});
