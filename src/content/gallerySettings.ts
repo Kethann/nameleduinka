@@ -53,7 +53,7 @@ export type GallerySettings = z.infer<typeof gallerySettingsSchema>;
 export const TEXT_LAYER_LENGTH = 120;
 export const galleryTextSchema = z.object({
   text: z.string().trim().min(1).max(TEXT_LAYER_LENGTH),
-  style: z.enum(['title', 'typewriter']).default('title'),
+  style: z.enum(['title', 'typewriter', 'cinema']).default('title'),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#ffffff'),
 });
 export type GalleryText = z.infer<typeof galleryTextSchema>;

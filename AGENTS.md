@@ -71,6 +71,14 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 
 ## Status (update me)
 
+**Cinematic dim room, layer depth, ink clouds and film-overlay text (2026-12-04):**
+- **Dim room:** While layers play, the room light drops (`scene.environmentIntensity` follows `roomDimFactor`) and the live camera feed darkens through `--lpv-room-dim`, so the eye goes to the layer frames.
+- **Layer depth:** Back layers get a soft 5-tap depth-of-field blur and fade to 45%; echoes are always slightly soft. The echo colour split is a little stronger (0.0085), still soft and edge-weighted, with no row slicing.
+- **Ink clouds:** Cut-out (transparent PNG) layers get watercolour ink blots behind the subject, in the colours of its own edges (not on low tier).
+- **Film overlay text:** A third text style `cinema`: a semi-transparent serif with a wide soft glow, like film-title overlays.
+- **Steadier step focus:** The creator retries focusing a step for about a second on slow devices (a flaky creator-layout e2e).
+- **Future: VR.** The owner plans VR later; keep scene logic renderer-agnostic (three.js scene/camera, no DOM-only effects for core visuals) so WebXR can be added.
+
 **No limits, gap-filling echoes, brush-stroke reveal, soft glitch, scan glow and a calmer creator (2026-12-04):**
 - **No limits, only storage:** No cap on projects, videos, photos, texts or layer order (schema `.max()` caps, the creator buttons, the 5-draft rule, the 10-project cloud rule and the 36-file rule are all gone). Cloud capacity is the free Cloudflare storage (10 GB, `CLOUD_CAPACITY`); the Worker refuses a publish only if it would not fit (507). One publish is one request and a free Worker takes at most 100 MB, so one project is up to 95 MB (`MAX_CLOUD_PROJECT`); the owner was told. Local saves check `navigator.storage.estimate()` (`src/lib/deviceStorage.ts`). A `role=alert` warning shows at 90% full for both the cloud (`StorageMeter`) and the device (`DeviceStorageAlert` in Save).
 - **Echoes fill the gap:** Each layer's echoes (4, or 3 on low tier) are spaced evenly towards the real layer behind it, sliding, shrinking and fading along the way, in true draw order (`layerBehind`, a second pass in `MediaQueue.update`). Per-layer echo strength (`placement.echo`, 0 hides them) and entrance (`placement.entrance`: brush by default, smoke, fade or rise) are set in the layer editor.
@@ -443,3 +451,5 @@ All entries are from 2026-12-01.
 | (2026-12-04) Front frame clear, fading as it goes back | Front layer has no collage transparency or haze; opacity eases to 45% at the back. |
 | (2026-12-04) Simpler creator: greys not over-coloured, photo-editor icons and sliders, better fonts, one-click add/remove, icons shrink after 3 s | Graphite theme, compact sliders, system fonts, single add picker, 3 s idle shrink of the floating bars. |
 | (2026-12-04) Smooth scan progress with a liquid glow like Visual Intelligence | Easing progress bar and a flowing gradient ring around the camera view (own design). |
+| (2026-12-04) Cinematic look: soft colour glitch on echoes, layer depth, overlay texts, ink clouds behind PNG characters, dim background | Dim room light and camera feed while playing; depth blur and fade on back layers; stronger but soft echo split; ink blots behind cut-outs; new "Film overlay" serif text style. |
+| (2026-12-04) The app will become VR later; build everything now so there are no function issues then | Recorded as a standing rule: core visuals stay in the three.js scene so WebXR can reuse them. |

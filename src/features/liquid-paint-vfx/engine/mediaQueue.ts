@@ -376,9 +376,12 @@ export class MediaDepthQueue {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
     const typewriter = layer.style === 'typewriter';
-    const size = typewriter ? 64 : 92;
-    const font = typewriter ? `600 ${size}px "Courier New", ui-monospace, monospace` : `800 ${size}px "Segoe UI", system-ui, -apple-system, sans-serif`;
-    const lines = wrapLayerText(typewriter ? layer.text : layer.text.toUpperCase(), typewriter ? 26 : 16);
+    const cinema = layer.style === 'cinema';
+    const size = typewriter ? 64 : cinema ? 84 : 92;
+    const font = typewriter ? `600 ${size}px "Courier New", ui-monospace, monospace`
+      : cinema ? `400 ${size}px Georgia, "Times New Roman", serif`
+      : `800 ${size}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+    const lines = wrapLayerText(typewriter || cinema ? layer.text : layer.text.toUpperCase(), typewriter ? 26 : cinema ? 22 : 16);
     const lineHeight = size * 1.22;
     const pad = size * 0.7;
     ctx.font = font;
@@ -390,14 +393,22 @@ export class MediaDepthQueue {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const color = new THREE.Color(layer.color);
-    const draw = (blur: number, fill: string) => {
+    const draw = (blur: number, fill: string, alpha = 1) => {
+      ctx.globalAlpha = alpha;
       ctx.shadowColor = layer.color;
       ctx.shadowBlur = blur;
       ctx.fillStyle = fill;
       lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, pad + lineHeight * (i + 0.5)));
     };
-    draw(size * 0.45, layer.color); // soft coloured glow
-    draw(0, typewriter ? layer.color : '#ffffff'); // crisp letters
+    if (cinema) {
+      // Film-title overlay: a wide soft glow and semi-transparent serif letters.
+      draw(size * 0.8, layer.color, 0.35);
+      draw(size * 0.25, '#ffffff', 0.62);
+      ctx.globalAlpha = 1;
+    } else {
+      draw(size * 0.45, layer.color); // soft coloured glow
+      draw(0, typewriter ? layer.color : '#ffffff'); // crisp letters
+    }
     return { key, canvas, texture: this.canvasTexture(canvas), aspect: canvas.width / canvas.height, hasAlpha: true, color };
   }
 

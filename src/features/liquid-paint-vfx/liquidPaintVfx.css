@@ -1509,3 +1509,6 @@
 .lpv-add-row-simple button { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 600; }
 .lpv-add-row-simple .lpv-add-main { background: #3a3550; border-color: rgba(155, 123, 255, 0.6); color: #fff; }
 .lpv-add-row-simple .lpv-add-main:not(:disabled):hover { background: #433d5e; }
+
+/* Cinema dimming in Camera view: the real surroundings darken while the layers play. */
+.lpv-live-camera { filter: brightness(calc(0.32 + 0.68 * var(--lpv-room-dim, 1))) saturate(calc(0.6 + 0.4 * var(--lpv-room-dim, 1))); }

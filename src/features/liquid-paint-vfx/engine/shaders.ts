@@ -642,6 +642,12 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         float exitFade = 1.0 - smoothstep(0.80, 1.0, uProgress);
 
         vec4 tex = media(m);
+        // Depth of field: sharp at the front, softer the further back (echoes a touch softer still).
+        float dof = smoothstep(0.45, 0.95, uProgress) * 0.006 + (uGhost > 0.0 ? 0.0035 : 0.0);
+        if (dof > 0.0006) {
+          vec2 dx = vec2(dof / max(uAspect, 0.2), 0.0), dy = vec2(0.0, dof);
+          tex = (tex * 2.0 + media(m + dx) + media(m - dx) + media(m + dy) + media(m - dy)) / 6.0;
+        }
         // Soft colour glitch, like a gentle RGB split: magenta and cyan fringes that live mostly at the
         // frame's edges. Echoes keep a light, slowly breathing split; the layer itself only shows it
         // softly as it appears and as it fades away. No sliced rows or jumps: never harsh.
@@ -651,7 +657,7 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           ? (0.35 + 0.65 * edgeBand) * breatheG
           : ((1.0 - smoothstep(0.0, 0.12, uProgress)) + smoothstep(0.84, 1.0, uProgress)) * (0.25 + 0.75 * edgeBand);
         if (glitch > 0.01) {
-          vec2 split = vec2(0.0045, 0.0015) * glitch;
+          vec2 split = vec2(uGhost > 0.0 ? 0.0085 : 0.0045, 0.0018) * glitch;
           vec4 cr = media(m + split);
           vec4 cb = media(m - split);
           // Blend towards the split instead of replacing the picture, so colours stay true.
@@ -675,6 +681,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         // Smoke colour from the media at the nearest edge point (rectangles) or around the silhouette (cut-outs).
         vec3 edgeCol;
         float aura;
+        float ink = 0.0;
+        vec3 inkCol = vec3(0.0);
         if (uHasAlpha > 0.5) {
           float acc = 0.0;
           vec3 col = vec3(0.0);
@@ -688,6 +696,23 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           }
           edgeCol = col / max(acc, 0.001);
           aura = (acc / 6.0) * (1.0 - tex.a * inRect);
+          #ifndef LOW_TIER
+            // Watercolour ink clouds behind a cut-out subject, in the colours of its own edges.
+            float inkAcc = 0.0;
+            vec3 inkSum = vec3(0.0);
+            for (int i = 0; i < 8; i++) {
+              float a = float(i) * 0.785 + smoke * 3.0 + uSeed;
+              vec2 o = m + vec2(cos(a) / uAspect, sin(a)) * (0.07 + 0.08 * fract(float(i) * 0.37 + smoke));
+              vec4 sI = media(o);
+              float w = sI.a * step(0.0, min(min(o.x, 1.0 - o.x), min(o.y, 1.0 - o.y)));
+              inkAcc += w; inkSum += sI.rgb * w;
+            }
+            float blot = smoothstep(0.38, 0.72, fbm4(m * 3.2 + vec2(uSeed * 2.0, uTime * 0.04)));
+            ink = (inkAcc / 8.0) * (1.0 - tex.a * inRect) * blot;
+            vec3 ic = inkSum / max(inkAcc, 0.001);
+            float il = dot(ic, vec3(0.2126, 0.7152, 0.0722));
+            inkCol = clamp(mix(vec3(il), ic, 1.6) * 1.15, 0.0, 1.0); // a little richer, like wet ink
+          #endif
         } else {
           vec2 near = clamp(m + (warp - 0.5) * 0.05, 0.012, 0.988);
           vec2 inward = normalize(vec2(0.5) - near + 0.0001);
@@ -705,10 +730,11 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         aura *= (1.0 - smoothstep(0.45, 0.92, toBorder.x)) * (1.0 - smoothstep(0.45, 0.92, toBorder.y));
         // A light in-card haze; the volumetric smoke comes from the 3D puffs around the layer.
         float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA);
+        float inkA = ink * 0.7 * (0.4 + 0.6 * uSmokeBlend) * smokeIn * (1.0 - mediaA);
 
         // Clear at the front; blends away (lower opacity) as it travels back into the picture.
         float depthFade = mix(1.0, 0.45, smoothstep(0.3, 0.95, uProgress));
-        float alpha = (mediaA + auraA * smoothstep(0.1, 0.4, uProgress)) * exitFade * uVisibility * depthFade;
+        float alpha = (mediaA + auraA * smoothstep(0.1, 0.4, uProgress) + inkA) * exitFade * uVisibility * depthFade;
         if (uGhost > 0.0) {
           // Spirit echo: its own subject stays in focus, the rest of it fades away.
           vec2 d = (m - uFocus.xy) * vec2(uAspect, 1.0) / max(uAspect, 1.0);
@@ -720,7 +746,7 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         if (alpha < 0.003) discard;
         // Pure media colour at that spot of the edge, only shaded by the smoke's thickness.
         vec3 smokeCol = edgeCol * (0.85 + 0.4 * smoke);
-        vec3 col = (tex.rgb * mediaA + smokeCol * auraA) / max(mediaA + auraA, 0.0001);
+        vec3 col = (tex.rgb * mediaA + smokeCol * auraA + inkCol * inkA) / max(mediaA + auraA + inkA, 0.0001);
         if (uGhost > 0.0) {
           // Lighter and softer in colour than the layer, so it reads as its spirit.
           float l = dot(col, vec3(0.2126, 0.7152, 0.0722));

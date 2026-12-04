@@ -144,11 +144,14 @@ export function VfxDirectorPanel({
   const stepRef: Record<Step, RefObject<HTMLElement | null>> = { picture: targetStepRef, layers: mediaStepRef, look: lookStepRef, save: saveStepRef };
   // Tabs never take focus on press (see onMouseDown), so the step keeps it.
   // If the browser was mid-layout (rotation, resize) the focus can be dropped, so check and retry briefly.
-  const revealStep = (element: HTMLElement | null, tries = 4) => {
-    if (!element?.isConnected || element.hidden) return;
+  const revealStep = (element: HTMLElement | null, tries = 12) => {
+    if (!element?.isConnected) return;
+    // A slow phone can still be showing the old step or handling the tap: keep trying for about a second.
+    const retry = () => { if (tries > 0) window.setTimeout(() => revealStep(element, tries - 1), 80); };
+    if (element.hidden) { retry(); return; }
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'start', behavior: 'instant' });
-    if (document.activeElement !== element && tries > 0) window.setTimeout(() => revealStep(element, tries - 1), 50);
+    if (document.activeElement !== element) retry();
   };
   const goTo = (next: Step) => {
     // The step already shown does not re-render, so move focus to it straight away.
@@ -253,7 +256,7 @@ export function VfxDirectorPanel({
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addText(); } }}
                 placeholder="A line, a name, a date…" value={draftText} onChange={(e) => setDraftText(e.target.value)} />
               <div className="lpv-chip-row" aria-label="Text style">
-                {([['title', 'Bold title'], ['typewriter', 'Typewriter']] as const).map(([id, label]) => (
+                {([['title', 'Bold title'], ['typewriter', 'Typewriter'], ['cinema', 'Film overlay']] as const).map(([id, label]) => (
                   <button key={id} type="button" className={`lpv-chip ${textStyle === id ? 'active' : ''}`} aria-pressed={textStyle === id}
                     onClick={() => setTextStyle(id)}>{label}</button>
                 ))}

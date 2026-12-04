@@ -905,7 +905,7 @@ export function createGalleryVfx(
 
     // Automatic Cinema Background Dimming
     // Lights go almost out while layers play, like a cinema, and come back as the picture reforms.
-    const targetDim = queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.05, queueVis) : 1.0;
+    const targetDim = queueVis > 0.15 && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.04, queueVis) : 1.0;
     roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * 4.5));
 
     const wp = WALL_PRESETS[settings.wallStyle];
@@ -913,6 +913,11 @@ export function createGalleryVfx(
     keyLight.intensity = 2.05 * roomDimFactor;
     fillLight.intensity = 0.72 * roomDimFactor;
     spotLight.intensity = 2.4 * roomDimFactor;
+    // The image-based light dims too, so the room really goes dark and the eye stays on the layers.
+    scene.environmentIntensity = 0.08 + 0.92 * roomDimFactor;
+    // In Camera view the real surroundings dim the same way (CSS filter on the live feed).
+    const dimHost = container.closest('.lpv-root') as HTMLElement | null;
+    if (dimHost) dimHost.style.setProperty('--lpv-room-dim', roomDimFactor.toFixed(3));
     // The room borrows the colour of the layer flying past, so light and media feel like one scene.
     const roomTint = mediaQueue.getHeroTint();
     spotLight.color.copy(SPOT_BASE).lerp(roomTint.color, roomTint.strength * 0.5);

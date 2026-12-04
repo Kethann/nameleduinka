@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { encode } from '@msgpack/msgpack';
 import { DEFAULT_VFX_SETTINGS } from '../src/features/liquid-paint-vfx/types';
-import { gallerySettingsSchema, DEFAULT_MEDIA_PLACEMENT, mediaPlacementSchema } from '../src/content/gallerySettings';
+import { gallerySettingsSchema, DEFAULT_MEDIA_PLACEMENT, mediaPlacementSchema, galleryTextSchema } from '../src/content/gallerySettings';
 import { placeMedia } from '../src/content/mediaPlacement';
 import { posterSchema, parsePoster, resolveManifest } from '../src/content/schema';
 import { buildContentPack } from '../src/content/exportPack';
@@ -19,6 +19,11 @@ const draft = (): Draft => ({
   }),
 });
 describe('finalized gallery content', () => {
+  it('accepts the cinematic film-overlay text style and defaults older text to the bold title', () => {
+    expect(galleryTextSchema.parse({ id: 't1', text: 'Class of 2026', color: '#ffd9a0', style: 'cinema' }).style).toBe('cinema');
+    expect(galleryTextSchema.safeParse({ id: 't2', text: 'Hi', color: '#ffffff', style: 'neon' }).success).toBe(false);
+  });
+
   it('composes independent media positioning and framing without mutating the source', () => {
     const placement = { ...DEFAULT_MEDIA_PLACEMENT, x: -0.5, y: 0.3, z: 1, scale: 0.5, width: 1.2, height: 0.8, rotation: 90 };
     expect(placeMedia({ x: 1, y: 0.2, z: 2, scale: 2 }, placement)).toEqual({
