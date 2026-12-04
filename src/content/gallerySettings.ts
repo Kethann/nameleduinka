@@ -5,7 +5,13 @@ export const mediaPlacementSchema = z.object({
   x: range(-3, 3).default(0), y: range(-2, 2).default(0), z: range(-2, 2).default(0),
   scale: range(0.2, 2).default(1), width: range(0.25, 2).default(1), height: range(0.25, 2).default(1),
   rotation: range(-180, 180).default(0), visible: z.boolean().default(true),
+  /** How strong this layer's spirit echoes are (0 = none). */
+  echo: range(0, 1).default(0.6),
+  /** How this layer appears (painted on in dry brush strokes by default): out of smoke, brush strokes, a soft fade, or rising up. */
+  entrance: z.enum(['smoke', 'brush', 'fade', 'rise']).default('brush'),
 });
+export const LAYER_ENTRANCES = ['smoke', 'brush', 'fade', 'rise'] as const;
+export type LayerEntrance = typeof LAYER_ENTRANCES[number];
 export type MediaPlacement = z.infer<typeof mediaPlacementSchema>;
 export const DEFAULT_MEDIA_PLACEMENT: MediaPlacement = mediaPlacementSchema.parse({});
 /** Shared, serializable creator/viewer contract. No DOM or renderer state. */
@@ -14,11 +20,12 @@ export const gallerySettingsSchema = z.object({
   /** picture: framed in the gallery room. object: a real object, no frame and no room (Camera, or Hand on a plain backdrop). */
   display: z.enum(['picture', 'object']).default('picture'),
   artworkPlacement: mediaPlacementSchema.default(DEFAULT_MEDIA_PLACEMENT),
-  videoPlacements: z.array(mediaPlacementSchema).max(4).default([]),
-  photoPlacements: z.array(mediaPlacementSchema).max(12).default([]),
-  textPlacements: z.array(mediaPlacementSchema).max(8).default([]),
+  // No layer count limits: as many as the storage holds.
+  videoPlacements: z.array(mediaPlacementSchema).default([]),
+  photoPlacements: z.array(mediaPlacementSchema).default([]),
+  textPlacements: z.array(mediaPlacementSchema).default([]),
   /** Play order of the flying layers, set by dragging in Creator. Missing layers follow in the default order. */
-  layerOrder: z.array(z.string().regex(/^(video|photo|text):\d{1,2}$/)).max(24).default([]),
+  layerOrder: z.array(z.string().regex(/^(video|photo|text):\d{1,4}$/)).default([]),
   smokeEnabled: z.boolean().default(true),
   /** See-through "spirit" copies stepping out behind each picture/video layer. */
   spiritEchoes: z.boolean().default(true),
@@ -43,7 +50,6 @@ export const gallerySettingsSchema = z.object({
 export type GallerySettings = z.infer<typeof gallerySettingsSchema>;
 
 /** A text layer that flies through the depth queue like a video or picture. */
-export const TEXT_LAYER_LIMIT = 8;
 export const TEXT_LAYER_LENGTH = 120;
 export const galleryTextSchema = z.object({
   text: z.string().trim().min(1).max(TEXT_LAYER_LENGTH),

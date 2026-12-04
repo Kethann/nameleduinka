@@ -56,7 +56,7 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
     </button>
     <small role="status">{message}</small>
     {storage && <StorageMeter storage={storage} />}
-    <small>Up to 10 projects · 48 MB each.</small>
+    <small>As many projects as fit · up to 95 MB per project.</small>
     {!!projects.length && <>
       <label>Online projects<select aria-label="Online projects" value={selected} disabled={disabled || busy} onChange={(e) => setSelected(e.target.value)}>
         <option value="">Choose a published project</option>

@@ -29,7 +29,11 @@ try {
   assert.equal(await page.$eval('.lpv-finalize input', (el) => getComputedStyle(el).fontSize), '16px');
   await page.tap('.lpv-mode-switch button[aria-pressed="true"]');
   await page.waitForFunction(() => document.querySelector('.lpv-director')?.getBoundingClientRect().height < 100);
-  assert(await page.$eval('.lpv-mode-switch button', (el) => el.getBoundingClientRect().height >= 48));
+  // Layout size stays a full touch target; the 3 s idle shrink is only visual and any touch restores it.
+  assert(await page.$eval('.lpv-mode-switch button', (el) => el.offsetHeight >= 48));
+  await page.waitForFunction(() => document.querySelector('.lpv-root')?.classList.contains('lpv-idle'), { timeout: 8000 });
+  await page.touchscreen.tap(5, 300);
+  await page.waitForFunction(() => !document.querySelector('.lpv-root')?.classList.contains('lpv-idle'));
   await page.evaluate(() => {
     window.touchCount = 0;
     window.touchCanvas = document.querySelector('canvas');

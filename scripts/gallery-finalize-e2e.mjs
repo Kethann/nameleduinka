@@ -105,7 +105,7 @@ try {
   console.log('PASS: videos and pictures play together; adding a picture keeps the video and its single decoder');
   const setSlider = async (label, value) => page.evaluate((label, value) => {
     const row = [...document.querySelectorAll('.lpv-slider')].find((el) => el.querySelector('span')?.textContent === label);
-    const input = row.querySelector('input');
+    const input = row.querySelector('input[type="range"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }, label, value);
@@ -163,7 +163,7 @@ try {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
   // Text layer and drag order (keyboard on the drag handle moves one place).
-  await revealClick(page, '.lpv-add-row button:nth-child(3)');
+  await revealClick(page, '.lpv-add-row button[aria-expanded]');
   await page.type('[aria-label="New text layer"]', 'Every story starts here');
   await click('Add text layer');
   await page.waitForFunction(() => document.querySelector('[data-layer-key="text:0"]'));
@@ -172,6 +172,12 @@ try {
   await page.focus('[data-order-key="text:0"] .lpv-layer-drag');
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
   await page.waitForFunction(() => document.querySelector('[data-order-key]')?.dataset.orderKey === 'text:0');
+  assert.deepEqual(await order(), ['text:0', 'video:0', 'photo:0']);
+  // One picker adds any picture or video as the right kind of layer; one click on × removes it again.
+  await (await page.$('input[aria-label="Add photos or videos"]')).uploadFile(path.resolve('public/demo/photo/picture.jpg'));
+  await page.waitForFunction(() => document.querySelector('[data-layer-key="photo:1"]'));
+  await page.$eval('[data-order-key="photo:1"] .lpv-layer-del', (el) => el.click());
+  await page.waitForFunction(() => !document.querySelector('[data-layer-key="photo:1"]'));
   assert.deepEqual(await order(), ['text:0', 'video:0', 'photo:0']);
   console.log('PASS: text layers can be added and layers reordered from the handle');
   await click('Finalize experience'); await saved();

@@ -186,6 +186,24 @@ describe('mixed layers', () => {
     }
     expect(checked).toBeGreaterThan(0);
   });
+  it('lets each layer set its own echo strength and entrance (smoke, brush strokes, fade, rise)', async () => {
+    const { DEFAULT_MEDIA_PLACEMENT } = await import('../src/content/gallerySettings');
+    queue.setPhotoFrames([photo('h'), photo('i')]);
+    queue.setPlacements([], [{ ...DEFAULT_MEDIA_PLACEMENT, echo: 0, entrance: 'brush' }, { ...DEFAULT_MEDIA_PLACEMENT, echo: 1, entrance: 'rise' }]);
+    for (let i = 0; i < 40; i++) queue.update(0.05, i * 0.05, 1);
+    type Layer = THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+    const shown = (queue.group.children as Layer[]).filter((m) => m.visible);
+    const echoesOf = (layer: Layer) => (layer.children as Layer[]).filter((c) => 'uGhost' in c.material.uniforms && c.visible);
+    const brush = shown.filter((l) => l.material.uniforms.uEntrance!.value === 1);
+    const rise = shown.filter((l) => l.material.uniforms.uEntrance!.value === 3);
+    expect(brush.length).toBeGreaterThan(0);
+    expect(rise.length).toBeGreaterThan(0);
+    expect(brush.every((l) => echoesOf(l).length === 0)).toBe(true); // echo 0 = no echoes for that layer
+    const strong = rise.flatMap(echoesOf);
+    expect(strong.length).toBeGreaterThan(0);
+    expect(strong[0]!.material.uniforms.uGhost!.value).toBeGreaterThan(0.58); // stronger than the default first echo (0.58), still see-through
+    expect(strong.every((e) => (e.material.uniforms.uGhost!.value as number) < 0.6 && e.material.uniforms.uEntrance!.value === 3)).toBe(true);
+  });
   it('interleaves kinds and leaves the on-frame clip to the target', () => {
     expect(layerOrder({ video: 2, photo: 2, text: 1 }, false).map((r) => `${r.kind[0]}${r.index}`)).toEqual(['v0', 'p0', 't0', 'v1', 'p1']);
     expect(layerOrder({ video: 2, photo: 1, text: 0 }, true).map((r) => `${r.kind[0]}${r.index}`)).toEqual(['p0', 'v1']);

@@ -19,6 +19,7 @@ import { loadScanLibrary } from '../../../content/scanLibrary';
 import { prepareGalleryExperience, type PreparedGalleryExperience } from '../../../content/prepareGalleryExperience';
 import { describeCameraError, openBackCamera, requestMotionPermission, stopStream } from '../../../lib/device';
 import { InnerParticleField } from './InnerParticleField';
+import { useSmoothProgress } from './useSmoothProgress';
 import { Icon } from './Icon';
 import { loadingWords } from '../../../lib/loadingWords';
 
@@ -387,6 +388,11 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
   const giftIntro = gift !== null && stage === 'ready';
   const showParticles = Boolean(preview) && (stage === 'matching' || stage === 'preparing' || stage === 'ready' || stage === 'opening');
   // While something loads, the line under the picture cycles through art words; the real status stays for screen readers.
+  // Smooth scan progress: each stage has a floor, and the bar keeps easing forward inside it.
+  const [progressFloor, progressCreep] = ({ loading: [0.04, 0.16], idle: [0, 0], scanning: [0.18, 0.5], matching: [0.55, 0.72],
+    preparing: [0.75, 0.94], ready: [1, 1], opening: [1, 1], error: [0, 0] } as Record<Stage, [number, number]>)[stage];
+  const progress = useSmoothProgress(progressFloor, progressCreep);
+  const glowing = stage === 'scanning' || stage === 'matching' || stage === 'preparing' || stage === 'loading';
   const loadingNow = stage === 'loading' || stage === 'matching' || stage === 'preparing' || stage === 'opening';
   useEffect(() => {
     if (!loadingNow) { setWord(''); return; }
@@ -476,8 +482,9 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
           )}
         </div>
 
-        <div className="lpv-scan-viewport">
+        <div className={`lpv-scan-viewport${glowing ? ' is-glowing' : ''}${stage === 'matching' || stage === 'preparing' ? ' is-busy' : ''}${stage === 'ready' ? ' is-ready' : ''}`}>
           <div ref={host} className="lpv-scan-feed" />
+          <div className="lpv-scan-glow" aria-hidden="true" />
           {preview ? (
             <div className="lpv-scan-aligned-frame">
               <img className="lpv-scan-picture" src={preview} alt={`Matched picture: ${title}`} />
@@ -513,6 +520,10 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
             <p>Your gift is ready.</p>
           </div>
         )}
+        <div className="lpv-scan-progress" role="progressbar" aria-label="Scan progress" aria-valuemin={0} aria-valuemax={100}
+          aria-valuenow={Math.round(progress * 100)} hidden={stage === 'idle' || stage === 'error'}>
+          <span style={{ transform: `scaleX(${progress})` }} />
+        </div>
         <p className={`lpv-scan-status${loadingNow ? ' is-loading' : ''}`} role="status" aria-live="polite">
           {loadingNow ? <><span className="lpv-sr">{message}</span><span className="lpv-scan-word" key={word} aria-hidden="true">{word}…</span></> : message}
         </p>

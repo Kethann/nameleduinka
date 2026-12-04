@@ -19,6 +19,6 @@ export function StorageMeter({ storage }: { storage: CloudStorage }) {
       <li className="free"><i /><span>Free</span><b>{summary.free}</b></li>
     </ul>
     {!storage.measured && <small>Sizes could not be measured on this server.</small>}
-    {summary.nearlyFull && <small className="lpv-storage-warn">Almost full. Remove an online project or use shorter videos.</small>}
+    {summary.nearlyFull && <p className="lpv-storage-warn" role="alert">Storage {summary.percent}% full. Only {summary.free} left. Remove an online project you no longer need.</p>}
   </section>;
 }

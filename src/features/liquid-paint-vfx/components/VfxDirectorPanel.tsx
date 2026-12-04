@@ -3,9 +3,10 @@ import { controlValue } from '../../../content/controlValue';
 import { layerKey, moveItem, orderedLayers } from '../../../content/layerOrder';
 import { WALL_MESSAGE_LIMIT } from '../../../content/wallMessage';
 import {
-  DEFAULT_MEDIA_PLACEMENT, TEXT_LAYER_LENGTH, TEXT_LAYER_LIMIT, type GalleryText, type MediaPlacement,
+  DEFAULT_MEDIA_PLACEMENT, LAYER_ENTRANCES, TEXT_LAYER_LENGTH, type GalleryText, type LayerEntrance, type MediaPlacement,
 } from '../../../content/gallerySettings';
 import type { CameraPreset, ExtractionOrder, PaintFinish, PhotoFrame, TextLayer, VideoClip, VfxSettings, WallStyle } from '../types';
+import { DeviceStorageAlert } from './DeviceStorageAlert';
 import { Icon, type IconName } from './Icon';
 
 type PlacementKey = 'videoPlacements' | 'photoPlacements' | 'textPlacements';
@@ -36,6 +37,7 @@ interface VfxDirectorPanelProps {
   onClearLayers: () => void;
 }
 
+const ENTRANCE_LABEL: Record<LayerEntrance, string> = { smoke: 'Smoke', brush: 'Brush strokes', fade: 'Fade', rise: 'Rise' };
 const PLACEMENT_KEY: Record<'video' | 'photo' | 'text', PlacementKey> = { video: 'videoPlacements', photo: 'photoPlacements', text: 'textPlacements' };
 const KIND_LABEL = { artwork: 'Picture frame', video: 'Video', photo: 'Picture', text: 'Text' } as const;
 
@@ -114,7 +116,7 @@ export function VfxDirectorPanel({
   };
   const addText = () => {
     const text = draftText.trim();
-    if (!text || textLayers.length >= TEXT_LAYER_LIMIT) return;
+    if (!text) return;
     onAddText({ text, style: textStyle, color: textColor });
     setDraftText(''); setComposer(false);
   };
@@ -124,6 +126,7 @@ export function VfxDirectorPanel({
   const artInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const anyInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const replacing = useRef<LayerRow | null>(null);
   const replaceRow = (row: LayerRow) => {
@@ -227,19 +230,27 @@ export function VfxDirectorPanel({
               onChange={(e) => { if (e.target.files?.length) onAddVideos(e.target.files); e.target.value = ''; }} />
             <input ref={photoInputRef} aria-label="Upload photo layers" type="file" accept="image/*" multiple hidden
               onChange={(e) => { if (e.target.files?.length) onAddPhotos(e.target.files); e.target.value = ''; }} />
-            <div className="lpv-add-row" role="group" aria-label="Add a layer">
-              <button type="button" onClick={() => videoInputRef.current?.click()} disabled={videoClips.length >= 4}>
-                <Icon name="video" />Video</button>
-              <button type="button" onClick={() => photoInputRef.current?.click()} disabled={photoFrames.length >= 12}>
-                <Icon name="image" />Photo</button>
-              <button type="button" aria-expanded={composer} onClick={() => setComposer((c) => !c)} disabled={textLayers.length >= TEXT_LAYER_LIMIT}>
+            {/* One picker for any mix of pictures and videos: each file goes to the right kind of layer. */}
+            <input ref={anyInputRef} aria-label="Add photos or videos" type="file" accept="image/*,video/*" multiple hidden
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])]; e.target.value = '';
+                const pick = (kind: string) => { const dt = new DataTransfer(); for (const f of files) if (f.type.startsWith(kind)) dt.items.add(f); return dt.files; };
+                const videos = pick('video/'), photos = pick('image/');
+                if (videos.length) onAddVideos(videos);
+                if (photos.length) onAddPhotos(photos);
+              }} />
+            <div className="lpv-add-row lpv-add-row-simple" role="group" aria-label="Add a layer">
+              <button type="button" className="lpv-add-main" onClick={() => anyInputRef.current?.click()}>
+                <Icon name="plus" />Add photo or video</button>
+              <button type="button" aria-expanded={composer} onClick={() => setComposer((c) => !c)}>
                 <Icon name="text" />Text</button>
             </div>
-            <small className="lpv-hint">Up to 4 videos, 12 photos, {TEXT_LAYER_LIMIT} texts. Drag ⋮⋮ to reorder. <Icon name="replace" size={12} /> swaps a file.</small>
+            <small className="lpv-hint">One click adds, × removes. Add as many as you like; drag ⋮⋮ to reorder.</small>
 
             {composer && <div className="lpv-text-composer">
               <label className="lpv-field-label" htmlFor="new-text-layer">Your text</label>
-              <textarea id="new-text-layer" aria-label="New text layer" rows={2} maxLength={TEXT_LAYER_LENGTH}
+              <textarea id="new-text-layer" aria-label="New text layer" rows={2} maxLength={TEXT_LAYER_LENGTH} autoFocus
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addText(); } }}
                 placeholder="A line, a name, a date…" value={draftText} onChange={(e) => setDraftText(e.target.value)} />
               <div className="lpv-chip-row" aria-label="Text style">
                 {([['title', 'Bold title'], ['typewriter', 'Typewriter']] as const).map(([id, label]) => (
@@ -284,12 +295,12 @@ export function VfxDirectorPanel({
                     <span className="lpv-layer-name"><b>{row.name}</b><small>{KIND_LABEL[row.kind]}{row.key === 'video:0' && settings.targetVideo ? ' · plays in the frame' : ''}{hidden ? ' · hidden' : ''}</small></span>
                   </button>
                   <button type="button" className="lpv-layer-eye" aria-label={`${hidden ? 'Show' : 'Hide'} ${row.name}`} title={hidden ? 'Show' : 'Hide'}
-                    onClick={() => updatePlacementOf(row, { visible: hidden })}>{hidden ? '◌' : '●'}</button>
+                    onClick={() => updatePlacementOf(row, { visible: hidden })}><Icon name={hidden ? 'eyeOff' : 'eye'} size={16} /></button>
                   {(row.kind === 'photo' || row.kind === 'video') && <button type="button" className="lpv-layer-swap" aria-label={`Replace ${row.name}`} title="Replace, keep its place"
                     onClick={() => replaceRow(row)}><Icon name="replace" size={16} /></button>}
                   {row.kind === 'artwork' && <button type="button" className="lpv-layer-swap" aria-label="Replace your picture" title="Replace your picture"
                     onClick={() => artInputRef.current?.click()}><Icon name="replace" size={16} /></button>}
-                  {row.kind !== 'artwork' && <button type="button" className="lpv-layer-del" aria-label={`Remove ${row.name}`} onClick={() => removeRow(row)}>×</button>}
+                  {row.kind !== 'artwork' && <button type="button" className="lpv-layer-del" aria-label={`Remove ${row.name}`} title="Remove" onClick={() => removeRow(row)}><Icon name="close" size={15} /></button>}
                 </li>;
               })}
             </ul>
@@ -304,6 +315,18 @@ export function VfxDirectorPanel({
                 <small>This video plays inside your picture's frame, so it moves with the frame.</small>
                 <button type="button" className="lpv-btn-wide" onClick={() => setSelectedKey('artwork')}>Edit target frame</button>
               </> : <>
+                {selected.kind !== 'artwork' && <>
+                <span className="lpv-field-label" id={`${bodyId}-entrance`}>Appears with</span>
+                <div className="lpv-chip-row" role="group" aria-labelledby={`${bodyId}-entrance`}>
+                  {LAYER_ENTRANCES.map((entrance) => (
+                    <button key={entrance} type="button" className={`lpv-chip ${(placement.entrance ?? 'brush') === entrance ? 'active' : ''}`}
+                      aria-pressed={(placement.entrance ?? 'brush') === entrance} onClick={() => updatePlacement({ entrance })}>
+                      {ENTRANCE_LABEL[entrance]}</button>
+                  ))}
+                </div>
+                {selected.kind !== 'text' && <SliderField key={`${selected.key}:echo`} label="Echo strength"
+                  value={placement.echo ?? 0.6} min={0} max={1} step={0.05} onChange={(value) => updatePlacement({ echo: value })} />}
+                </>}
                 {([
                   ['x', 'Layer left / right', -3, 3, 0.05], ['y', 'Layer up / down', -2, 2, 0.05],
                   ['z', 'Layer depth', -2, 2, 0.05], ['scale', 'Layer size', 0.2, 2, 0.05], ['rotation', 'Layer rotation', -180, 180, 1],
@@ -441,7 +464,7 @@ export function VfxDirectorPanel({
             {next('save', 'Save')}
           </section>
 
-          <div role="tabpanel" id={`${bodyId}-panel-save`} aria-labelledby={`${bodyId}-tab-save`} className="lpv-save-step" ref={saveStepRef} tabIndex={-1} aria-label="Save and projects" hidden={step !== 'save'}>{children}</div>
+          <div role="tabpanel" id={`${bodyId}-panel-save`} aria-labelledby={`${bodyId}-tab-save`} className="lpv-save-step" ref={saveStepRef} tabIndex={-1} aria-label="Save and projects" hidden={step !== 'save'}><DeviceStorageAlert refresh={step === 'save' ? 1 : 0} />{children}</div>
 
           </fieldset>
         </div>
@@ -459,28 +482,28 @@ function SliderField({ label, value, min, max, step, onChange }: {
   useEffect(() => { if (!editing.current) setDraft(String(value)); }, [value]);
   return (
     <div className="lpv-slider" role="group" aria-labelledby={id}>
-      <div className="lpv-slider-head"><span id={id}>{label}</span></div>
-      <div className="lpv-slider-controls">
-        <input type="range" aria-label={label} min={min} max={max} step={step} value={value}
-          onChange={(e) => onChange(Number(e.target.value))} />
-        <input type="number" className="lpv-slider-number" aria-label={`${label} value`}
-          min={min} max={max} step={step} inputMode={min < 0 ? undefined : 'decimal'} value={draft}
-          onFocus={() => { editing.current = true; }}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={(event) => {
-            editing.current = false;
-            const next = controlValue(event.target.value, value, min, max, step);
-            setDraft(String(next));
-            if (next !== value) onChange(next);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
-            if (event.key === 'Escape') {
-              event.preventDefault(); event.stopPropagation();
-              event.currentTarget.value = String(value); event.currentTarget.blur();
-            }
-          }} />
+      {/* One compact row like a photo editor: name on the left, value on the right, a thin slider below. */}
+      <div className="lpv-slider-head"><span id={id}>{label}</span>
+          <input type="number" className="lpv-slider-number" aria-label={`${label} value`}
+            min={min} max={max} step={step} inputMode={min < 0 ? undefined : 'decimal'} value={draft}
+            onFocus={() => { editing.current = true; }}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={(event) => {
+              editing.current = false;
+              const next = controlValue(event.target.value, value, min, max, step);
+              setDraft(String(next));
+              if (next !== value) onChange(next);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+              if (event.key === 'Escape') {
+                event.preventDefault(); event.stopPropagation();
+                event.currentTarget.value = String(value); event.currentTarget.blur();
+              }
+            }} />
       </div>
+      <input type="range" aria-label={label} min={min} max={max} step={step} value={value}
+          onChange={(e) => onChange(Number(e.target.value))} />
     </div>
   );
 }

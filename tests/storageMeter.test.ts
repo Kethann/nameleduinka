@@ -3,7 +3,7 @@ import { formatBytes, storageSegments, storageSummary } from '../src/content/sto
 import type { CloudStorage } from '../src/content/cloudContract';
 
 const MB = 1024 * 1024;
-const base = (over: Partial<CloudStorage> = {}): CloudStorage => ({ used: 0, capacity: 500 * MB, projectLimit: 10, projects: [], other: 0, measured: true, ...over });
+const base = (over: Partial<CloudStorage> = {}): CloudStorage => ({ used: 0, capacity: 500 * MB, projects: [], other: 0, measured: true, ...over });
 
 describe('cloud storage meter', () => {
   it('formats sizes simply', () => {
@@ -30,8 +30,11 @@ describe('cloud storage meter', () => {
   });
   it('summarises used, free and project count, and warns when nearly full', () => {
     const s = storageSummary(base({ used: 100 * MB, projects: [{ id: 'a', title: 'A', bytes: 100 * MB, previousBytes: 0 }] }));
-    expect(s).toMatchObject({ used: '100 MB', capacity: '500 MB', free: '400 MB', projects: '1 of 10 projects', nearlyFull: false });
-    expect(storageSummary(base({ used: 450 * MB })).nearlyFull).toBe(true);
+    expect(s).toMatchObject({ used: '100 MB', capacity: '500 MB', free: '400 MB', projects: '1 project', percent: 20, nearlyFull: false });
+    // Warns from 90% full, not before; no project count limit.
+    expect(storageSummary(base({ used: 440 * MB })).nearlyFull).toBe(false);
+    expect(storageSummary(base({ used: 450 * MB }))).toMatchObject({ nearlyFull: true, percent: 90 });
+    expect(storageSummary(base({ used: 10 * MB, projects: Array.from({ length: 40 }, (_, i) => ({ id: `${i}`, title: `${i}`, bytes: 1, previousBytes: 0 })) }))).toMatchObject({ projects: '40 projects', nearlyFull: false });
     expect(storageSummary(base({ used: 600 * MB })).free).toBe('0 MB');
   });
 });

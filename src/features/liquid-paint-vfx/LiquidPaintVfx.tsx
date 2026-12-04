@@ -15,6 +15,7 @@ import { GalleryModeSwitch } from './components/GalleryModeSwitch';
 import { WelcomeArtwork } from './components/WelcomeArtwork';
 import { useGalleryView } from './useGalleryView';
 import { TimelineHud } from './components/TimelineHud';
+import { useIdle } from './components/useIdle';
 import { VfxDirectorPanel } from './components/VfxDirectorPanel';
 import { createGalleryVfx, type GalleryVfxController } from './engine/createGalleryVfx';
 import { DEFAULT_VFX_SETTINGS, type PhotoFrame, type TextLayer, type VideoClip, type VfxHudState, type VfxSettings } from './types';
@@ -86,6 +87,8 @@ function StartIcon({ upload = false }: { upload?: boolean }) {
 }
 
 function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; initialFile?: File; onHome?: () => void; onNew?: () => void }) {
+  // Floating controls shrink after 3 s untouched and come back to full size on any touch.
+  const idle = useIdle(3000);
   const hostRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<GalleryVfxController | null>(null);
   const photoFramesRef = useRef<PhotoFrame[]>([]);
@@ -220,9 +223,6 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     async (files: FileList | File[]) => {
       const list = Array.from(files).filter((f) => f.type.startsWith('video/'));
       if (list.length === 0) return;
-      if (videoClipsRef.current.length + list.length > 4) {
-        showToast('Use up to four video clips. Remove one before adding more.'); return;
-      }
       const created: VideoClip[] = list.map((f) => ({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         name: f.name,
@@ -268,9 +268,6 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     async (files: FileList | File[]) => {
       const list = Array.from(files).filter((f) => f.type.startsWith('image/'));
       if (list.length === 0) return;
-      if (photoFramesRef.current.length + list.length > 12) {
-        showToast('Use up to twelve photo layers. Remove one before adding more.'); return;
-      }
       try {
         const created = await Promise.all(list.map(fileToPhotoFrame));
         clearHistory();
@@ -504,7 +501,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
 
   return (
     <div
-      className={`lpv-root${creator ? ' lpv-creator-workspace' : ''}`}
+      className={`lpv-root${creator ? ' lpv-creator-workspace' : ''}${idle ? ' lpv-idle' : ''}`}
       data-experience-id={experienceRef.current?.poster.id}
       onDragOver={(e) => {
         e.preventDefault();

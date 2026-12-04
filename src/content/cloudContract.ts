@@ -1,17 +1,22 @@
 import type { Poster } from './schema';
 
 export const CLOUD_API = '/creator/api';
-export const MAX_CLOUD_FILE = 24 * 1024 * 1024;
-export const MAX_CLOUD_PROJECT = 48 * 1024 * 1024;
+/**
+ * No limit on how many projects or layers: only the storage space counts.
+ * One publish is a single upload, and a free Cloudflare Worker accepts at most
+ * 100 MB per request, so one project (all its files together) can be up to 95 MB.
+ */
+export const MAX_CLOUD_PROJECT = 95 * 1024 * 1024;
+export const MAX_CLOUD_FILE = MAX_CLOUD_PROJECT;
 export const MAX_CLOUD_TARGET = 2 * 1024 * 1024;
-export const MAX_CLOUD_PROJECTS = 10;
-/** The online library's own space: every project slot at its full size. */
-export const CLOUD_CAPACITY = MAX_CLOUD_PROJECTS * (MAX_CLOUD_PROJECT + MAX_CLOUD_TARGET);
+/** The online library's space: the free Cloudflare storage allowance (10 GB). */
+export const CLOUD_CAPACITY = 10 * 1024 * 1024 * 1024;
+/** Warn when this share of a storage space is used. */
+export const STORAGE_WARN_AT = 0.9;
 /** Measured online storage, from the files actually stored. */
 export interface CloudStorage {
   used: number;
   capacity: number;
-  projectLimit: number;
   projects: { id: string; title: string; bytes: number; previousBytes: number }[];
   /** Unfinished uploads waiting for automatic cleanup. */
   other: number;

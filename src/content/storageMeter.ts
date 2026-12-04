@@ -1,4 +1,4 @@
-import type { CloudStorage } from './cloudContract';
+import { STORAGE_WARN_AT, type CloudStorage } from './cloudContract';
 
 export function formatBytes(bytes: number): string {
   if (!(bytes > 0)) return '0 MB';
@@ -31,11 +31,13 @@ export function storageSegments(s: CloudStorage): StorageSegment[] {
   return shown.map((r, i) => ({ ...r, percent: percents[i]! * scale }));
 }
 
-export function storageSummary(s: CloudStorage): { used: string; capacity: string; free: string; projects: string; nearlyFull: boolean } {
+export function storageSummary(s: CloudStorage): { used: string; capacity: string; free: string; projects: string; percent: number; nearlyFull: boolean } {
   const free = Math.max(0, s.capacity - s.used);
+  const share = s.used / Math.max(1, s.capacity);
   return {
     used: formatBytes(s.used), capacity: formatBytes(s.capacity), free: formatBytes(free),
-    projects: `${s.projects.length} of ${s.projectLimit} projects`,
-    nearlyFull: s.used / Math.max(1, s.capacity) > 0.85 || s.projects.length >= s.projectLimit,
+    projects: `${s.projects.length} ${s.projects.length === 1 ? 'project' : 'projects'}`,
+    percent: Math.min(100, Math.round(share * 100)),
+    nearlyFull: share >= STORAGE_WARN_AT,
   };
 }

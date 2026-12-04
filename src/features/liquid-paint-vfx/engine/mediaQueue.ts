@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_MEDIA_PLACEMENT, type GalleryText, type MediaPlacement } from '../../../content/gallerySettings';
+import { DEFAULT_MEDIA_PLACEMENT, type GalleryText, type LayerEntrance, type MediaPlacement } from '../../../content/gallerySettings';
 import { placeMedia } from '../../../content/mediaPlacement';
 import type { MediaMode, PaletteSwatch, PhotoFrame, VideoClip } from '../types';
 import { createLayerShaderMaterial, createLayerSmokeGeometry, createLayerSmokeMaterial, LAYER_PAD } from './shaders';
@@ -85,6 +85,7 @@ function sampleImageInfo(source: CanvasImageSource, ctx: CanvasRenderingContext2
 const hash = (n: number) => { const x = Math.sin(n * 12.9898 + 4.1) * 43758.5453; return x - Math.floor(x); };
 
 /** See-through strength of each spirit echo, nearest first. */
+const ENTRANCE_CODE: Record<LayerEntrance, number> = { smoke: 0, brush: 1, fade: 2, rise: 3 };
 const ECHO_STRENGTH = [0.58, 0.46, 0.34, 0.24];
 const echoInverse = new THREE.Matrix4();
 const echoTarget = new THREE.Vector3();
@@ -108,6 +109,8 @@ export class MediaDepthQueue {
   private visibility = 0;
   private smokeBlend = 0.6;
   private echoes = true;
+  /** New every time the gallery opens, so the smoke never forms the same way twice. */
+  private readonly sessionSeed = Math.random() * 997;
   /** Main subjects of each picture / video / demo, refreshed for moving media. */
   private focus = new WeakMap<THREE.Texture, [FocusPoint, FocusPoint]>();
   private frameScale = 1;
@@ -266,7 +269,7 @@ export class MediaDepthQueue {
     this.rebuildItems();
     const generation = this.loadGeneration;
     // One decoder per clip, never one per slot.
-    const loads = clips.slice(0, 4).map((clip) => new Promise<ClipResource>((resolve, reject) => {
+    const loads = clips.map((clip) => new Promise<ClipResource>((resolve, reject) => {
       const video = document.createElement('video');
       video.src = clip.url;
       video.loop = true;
@@ -557,7 +560,8 @@ export class MediaDepthQueue {
       u.uProgress!.value = p;
       u.uVisibility!.value = visibility;
       u.uSmokeBlend!.value = this.smokeBlend;
-      u.uSeed!.value = hash(slot.segmentId + 7) * 3;
+      u.uSeed!.value = hash(slot.segmentId + this.sessionSeed + 7) * 3;
+      u.uEntrance!.value = ENTRANCE_CODE[placement.entrance ?? 'brush'];
 
       // 3D smoke puffs share the layer's texture, so their colour is the media's own at each edge.
       const su = slot.smoke.material.uniforms;
@@ -570,7 +574,7 @@ export class MediaDepthQueue {
       su.uProgress!.value = p;
       su.uVisibility!.value = visibility;
       su.uAmount!.value = this.smokeBlend;
-      su.uSeed!.value = hash(slot.segmentId + 3);
+      su.uSeed!.value = hash(slot.segmentId + this.sessionSeed + 3);
       slot.smoke.visible = this.smokeBlend > 0.02;
       slot.smoke.renderOrder = mesh.renderOrder;
 
@@ -612,7 +616,9 @@ export class MediaDepthQueue {
    * instead of separate cards with empty gaps.
    */
   private updateEchoes(slot: Slot, item: QueueItem, p: number, visibility: number, elapsed: number, sampleNow: boolean): void {
-    const wanted = this.echoes && item.kind !== 'text';
+    // Each layer sets its own echo strength (0 turns its echoes off).
+    const amount = (this.placementFor(item).echo ?? 0.6) / 0.6;
+    const wanted = this.echoes && item.kind !== 'text' && amount > 0.01;
     if (!wanted) { for (const e of slot.echoes) e.visible = false; return; }
     const mesh = slot.mesh;
     const behind = this.layerBehind(slot);
@@ -647,11 +653,11 @@ export class MediaDepthQueue {
       echo.renderOrder = THREE.MathUtils.lerp(mesh.renderOrder, orderBehind, t) - 0.01 * n;
       echo.visible = emerge > 0.01;
       const e = echo.material.uniforms;
-      for (const key of ['uTex', 'uIsVideo', 'uHasAlpha', 'uAspect', 'uTime', 'uProgress', 'uSmokeBlend'] as const) e[key]!.value = u[key]!.value;
+      for (const key of ['uTex', 'uIsVideo', 'uHasAlpha', 'uAspect', 'uTime', 'uProgress', 'uSmokeBlend', 'uEntrance'] as const) e[key]!.value = u[key]!.value;
       e.uSeed!.value = (u.uSeed!.value as number) + n * 1.31;
       e.uVisibility!.value = visibility * emerge;
       // Strong near the layer, fading as it nears the next one, so the trail hands over smoothly.
-      e.uGhost!.value = ECHO_STRENGTH[k] ?? ECHO_STRENGTH[ECHO_STRENGTH.length - 1]! * 0.8;
+      e.uGhost!.value = Math.min(0.59, (ECHO_STRENGTH[k] ?? ECHO_STRENGTH[ECHO_STRENGTH.length - 1]! * 0.8) * amount);
       const subject = subjects[k % 2]!;
       (e.uFocus!.value as THREE.Vector3).set(subject.x, 1 - subject.y, 0.34);
     });

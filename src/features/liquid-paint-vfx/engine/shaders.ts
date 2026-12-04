@@ -537,6 +537,7 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
       uVisibility: { value: 0 },
       uSmokeBlend: { value: 0.6 }, // 0 = clean edges, 1 = full smoke edge
       uSeed: { value: 0 },
+      uEntrance: { value: 0 }, // 0 smoke sweep, 1 brush strokes, 2 soft fade, 3 rise
       uGhost: { value: 0 }, // 0 = the layer itself; > 0 = a see-through "spirit" echo of it, this strong
       uFocus: { value: new THREE.Vector3(0.5, 0.5, 0.32) }, // echo's subject in media coords (x, y up) and radius
     },
@@ -549,6 +550,7 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
     `,
     fragmentShader: /* glsl */ `
       uniform float uGhost;
+      uniform float uEntrance;
       uniform vec3 uFocus;
       uniform sampler2D uTex;
       uniform float uIsVideo;
@@ -601,9 +603,61 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         float order = clamp(dot(m - 0.5, dir) * 0.6 + 0.5 + (smoke - 0.5) * 0.18, 0.0, 1.0);
         float sweep = clamp((smoothstep(0.02, 0.30, uProgress) * 1.5 - order + 0.25) / 0.5, 0.0, 1.0);
         float reveal = sweep * sweep * sweep * (sweep * (sweep * 6.0 - 15.0) + 10.0);
+        float grow = smoothstep(0.02, 0.30, uProgress);
+        if (uEntrance > 0.5 && uEntrance < 1.5) {
+          // Dry-brush reveal: five thick strokes, each at its own random angle (new every layer and
+          // every viewing), growing out from the centre of the layer, with bristle streaks along the
+          // stroke and ragged, dry edges. They start as the layer leaves the camera and overlap until
+          // the whole picture is painted.
+          float brushT = smoothstep(0.0, 0.26, uProgress);
+          float painted = 0.0;
+          for (int k = 0; k < 5; k++) {
+            float fk = float(k);
+            float r1 = fract(sin((uSeed + fk) * 91.37) * 43758.5453);
+            float r2 = fract(sin((uSeed + fk) * 47.11 + 3.1) * 24634.6345);
+            float r3 = fract(sin((uSeed + fk) * 13.73 + 7.7) * 12345.6789);
+            float ang = r1 * 3.14159;
+            vec2 dir = vec2(cos(ang), sin(ang));
+            vec2 rel = (m - 0.5 - (vec2(r2, r3) - 0.5) * 0.35) * vec2(uAspect / max(uAspect, 1.0), 1.0);
+            float u = dot(rel, dir);                      // along the stroke
+            float v = dot(rel, vec2(-dir.y, dir.x));       // across it
+            float sk = clamp(brushT * 2.2 - fk * 0.28, 0.0, 1.0);
+            sk = 1.0 - (1.0 - sk) * (1.0 - sk);            // fast start, slows as it finishes
+            float bristle = fbm4(vec2(u * 2.5, v * 55.0) + uSeed * 3.0 + fk * 5.0);
+            float width = (0.2 + r2 * 0.14) * (0.75 + 0.5 * bristle);
+            float side = 1.0 - smoothstep(width * 0.8, width, abs(v) + (bristle - 0.5) * 0.08);
+            float reach = sk * 0.95;
+            float tip = 1.0 - smoothstep(reach - 0.06, reach + 0.02, abs(u) + (fbm4(vec2(v * 70.0, u * 3.0) + fk) - 0.5) * 0.22);
+            // Inside the stroke the paint is a little streaky until it settles.
+            float streak = mix(0.7 + 0.3 * smoothstep(0.35, 0.6, bristle), 1.0, smoothstep(0.6, 1.0, sk));
+            painted = max(painted, side * tip * streak);
+          }
+          reveal = max(painted, smoothstep(0.82, 1.0, brushT));
+        } else if (uEntrance > 1.5 && uEntrance < 2.5) {
+          reveal = grow * grow * (3.0 - 2.0 * grow);
+        } else if (uEntrance > 2.5) {
+          // Rises up from the bottom edge with a smoky front.
+          reveal = smoothstep(0.0, 0.12, grow * 1.2 - m.y - (smoke - 0.5) * 0.1);
+        }
         float exitFade = 1.0 - smoothstep(0.80, 1.0, uProgress);
 
         vec4 tex = media(m);
+        // Soft colour glitch, like a gentle RGB split: magenta and cyan fringes that live mostly at the
+        // frame's edges. Echoes keep a light, slowly breathing split; the layer itself only shows it
+        // softly as it appears and as it fades away. No sliced rows or jumps: never harsh.
+        float edgeBand = 1.0 - smoothstep(0.0, 0.22, max(inside, 0.0));
+        float breatheG = 0.75 + 0.25 * sin(uTime * 1.3 + uSeed * 5.0);
+        float glitch = uGhost > 0.0
+          ? (0.35 + 0.65 * edgeBand) * breatheG
+          : ((1.0 - smoothstep(0.0, 0.12, uProgress)) + smoothstep(0.84, 1.0, uProgress)) * (0.25 + 0.75 * edgeBand);
+        if (glitch > 0.01) {
+          vec2 split = vec2(0.0045, 0.0015) * glitch;
+          vec4 cr = media(m + split);
+          vec4 cb = media(m - split);
+          // Blend towards the split instead of replacing the picture, so colours stay true.
+          vec3 shifted = vec3(cr.r, tex.g, cb.b);
+          tex = vec4(mix(tex.rgb, shifted, 0.85), max(tex.a, max(cr.a, cb.a) * 0.6));
+        }
         float inRect = step(0.0, inside);
 
         // Soft, smoky edge: the picture melts into the smoke over a band, never a cut line.
@@ -614,7 +668,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         // Collage blend: in the outer band only, dark areas turn semi-transparent.
         float luma = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
         float band = 1.0 - smoothstep(0.0, 0.2, inside);
-        float collage = mix(1.0, mix(0.3, 1.0, smoothstep(0.015, 0.16, luma)), band * uSmokeBlend * 0.85);
+        // Only once the layer has moved back: up front it stays fully clear.
+        float collage = mix(1.0, mix(0.3, 1.0, smoothstep(0.015, 0.16, luma)), band * uSmokeBlend * 0.85 * smoothstep(0.15, 0.55, uProgress));
         float mediaA = edgeMask * collage * tex.a * inRect * reveal;
 
         // Smoke colour from the media at the nearest edge point (rectangles) or around the silhouette (cut-outs).
@@ -651,7 +706,9 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         // A light in-card haze; the volumetric smoke comes from the 3D puffs around the layer.
         float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA);
 
-        float alpha = (mediaA + auraA) * exitFade * uVisibility;
+        // Clear at the front; blends away (lower opacity) as it travels back into the picture.
+        float depthFade = mix(1.0, 0.45, smoothstep(0.3, 0.95, uProgress));
+        float alpha = (mediaA + auraA * smoothstep(0.1, 0.4, uProgress)) * exitFade * uVisibility * depthFade;
         if (uGhost > 0.0) {
           // Spirit echo: its own subject stays in focus, the rest of it fades away.
           vec2 d = (m - uFocus.xy) * vec2(uAspect, 1.0) / max(uAspect, 1.0);
@@ -774,7 +831,10 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         // Drift out from the edge and upward, breathing in and out of the layer. Wisps creep along the edge inside it.
         float breathe = vWisp > 0.5 ? 1.0 + 0.35 * sin(t) : 1.0 + 0.6 * sin(t);
         vec2 along = aNormal.yx * vec2(-1.0, 1.0) * 0.04 * sin(t * 0.6) * vWisp;
-        vec2 m = aEdge + aNormal * aMisc.x * breathe + along + vec2(0.0, 0.025 * sin(t * 0.7) + 0.02 * max(0.0, -aNormal.y) * (0.5 + 0.5 * sin(t * 0.45)));
+        // Living edge: a small, never-repeating flutter (mixed frequencies per puff), like smoke in still air.
+        vec2 flutter = vec2(sin(t * 1.7 + seed * 12.0) + 0.5 * sin(t * 2.9 + seed * 31.0),
+                            cos(t * 1.3 + seed * 7.0) + 0.5 * cos(t * 3.3 + seed * 17.0)) * 0.011;
+        vec2 m = aEdge + aNormal * aMisc.x * breathe + along + flutter + vec2(0.0, 0.025 * sin(t * 0.7) + 0.02 * max(0.0, -aNormal.y) * (0.5 + 0.5 * sin(t * 0.45)));
         vec3 local = vec3((m - 0.5) / uSpan, aMisc.y * (0.8 + 0.3 * sin(t * 0.5)));
         vec4 center = modelMatrix * vec4(local, 1.0);
         vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
@@ -807,13 +867,14 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         vec2 p = vUv * 2.0 - 1.0;
         float r = length(p);
         if (r > 1.0 || uVisibility < 0.01) discard;
-        vec2 drift = vec2(vSeed * 9.0, -uTime * 0.1);
+        // Inner churn: the pattern keeps flowing and curling, so the smoke never looks flat or frozen.
+        vec2 drift = vec2(vSeed * 9.0 + sin(uTime * 0.23 + vSeed * 6.0) * 0.45, -uTime * 0.14);
         #ifdef LOW_TIER
           float f = fbm4(p * 1.6 + drift);
           float lit = 0.5;
         #else
           // Domain-warped noise curls the smoke; "billows" (1 - |2n - 1|) give it the rolling, cauliflower edges.
-          vec2 q = vec2(fbm4(p * 1.5 + drift), fbm4(p * 1.5 + vec2(4.2, vSeed * 5.0 + uTime * 0.08)));
+          vec2 q = vec2(fbm4(p * 1.5 + drift), fbm4(p * 1.5 + vec2(4.2 + uTime * 0.05, vSeed * 5.0 + uTime * 0.12)));
           float n = fbm4(p * 2.0 + q * 1.6);
           float billow = 1.0 - abs(n * 2.0 - 1.0);
           float f = mix(n, billow, 0.45);

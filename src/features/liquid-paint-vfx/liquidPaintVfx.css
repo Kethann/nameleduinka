@@ -1131,7 +1131,7 @@
 .lpv-storage-legend li b { font-weight: 600; color: rgba(244, 239, 255, 0.7); font-variant-numeric: tabular-nums; }
 .lpv-storage-legend i { width: 10px; height: 10px; border-radius: 3px; }
 .lpv-storage-legend li.free i { background: rgba(255, 255, 255, 0.14); }
-.lpv-storage-warn { color: #ffb0d8; }
+.lpv-storage-warn { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255, 90, 160, 0.14); border: 1px solid rgba(255, 140, 190, 0.4); color: #ffd0e6; font-size: 12.5px; line-height: 1.4; }
 
 /* =====================================================================
    Theme: deep indigo → violet glass, soft rounded cards, glowing
@@ -1343,3 +1343,169 @@
 .lpv-scan-word { display: inline-block; font-weight: 600; letter-spacing: 0.01em; background: var(--vr-accent-text); -webkit-background-clip: text; background-clip: text; color: transparent; animation: lpvWordIn 0.35s ease-out; }
 @keyframes lpvWordIn { from { opacity: 0.001; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .lpv-scan-word { animation: none; } }
+
+/* Scan glow: a liquid ring of colour flowing around the camera view while it looks for the picture.
+   Two layers of the same moving gradient: a crisp inner edge and a soft, blurred bloom that breathes. */
+@property --lpv-glow-a { syntax: '<angle>'; initial-value: 0deg; inherits: true; }
+@property --lpv-glow-w { syntax: '<length>'; initial-value: 3px; inherits: true; }
+.lpv-scan-glow {
+  position: absolute; inset: 0; z-index: 20; pointer-events: none; border-radius: inherit;
+  opacity: 0; transition: opacity 0.7s ease;
+  --lpv-glow: conic-gradient(from var(--lpv-glow-a), #8b5cf6, #e879f9, #38bdf8, #a78bfa, #f472b6, #60a5fa, #8b5cf6);
+}
+.lpv-scan-glow::before, .lpv-scan-glow::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--lpv-glow);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.lpv-scan-glow::before { padding: var(--lpv-glow-w); }
+.lpv-scan-glow::after { padding: calc(var(--lpv-glow-w) * 4); filter: blur(10px); opacity: 0.6; }
+.lpv-scan-viewport.is-glowing .lpv-scan-glow { opacity: 1; animation: lpvGlowFlow 4.2s linear infinite, lpvGlowBreathe 2.6s ease-in-out infinite; }
+.lpv-scan-viewport.is-busy .lpv-scan-glow { animation-duration: 1.8s, 1.3s; }
+.lpv-scan-viewport.is-ready .lpv-scan-glow { opacity: 0; }
+@keyframes lpvGlowFlow { to { --lpv-glow-a: 360deg; } }
+@keyframes lpvGlowBreathe { 0%, 100% { --lpv-glow-w: 2.5px; } 50% { --lpv-glow-w: 5px; } }
+
+.lpv-scan-progress { height: 4px; margin: 10px 2px 0; border-radius: 999px; background: rgba(200, 170, 255, 0.14); overflow: hidden; }
+.lpv-scan-progress[hidden] { display: none; }
+.lpv-scan-progress > span {
+  display: block; height: 100%; border-radius: inherit; transform-origin: left center;
+  background: linear-gradient(90deg, #8b5cf6, #e879f9, #38bdf8, #8b5cf6); background-size: 200% 100%;
+  animation: lpvProgressFlow 2.4s linear infinite;
+}
+@keyframes lpvProgressFlow { to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .lpv-scan-viewport.is-glowing .lpv-scan-glow { animation: none; }
+  .lpv-scan-progress > span { animation: none; }
+}
+
+/* ── Simpler creator: photo-editor style controls, readable type, calm sizes ─────────── */
+.lpv-root {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', Roboto, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility;
+}
+.lpv-director { font-size: 13px; line-height: 1.4; }
+.lpv-director h4 { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+.lpv-director small, .lpv-director .lpv-hint, .lpv-director .lpv-note { font-size: 12px; line-height: 1.45; color: rgba(225, 212, 255, 0.68); }
+.lpv-director .lpv-check { font-size: 13px; color: rgba(240, 232, 255, 0.92); }
+.lpv-director .lpv-field-label { font-size: 12px; font-weight: 600; color: rgba(225, 212, 255, 0.75); }
+
+/* A step's panel gets focus for screen readers when its tab is chosen; no box drawn around it. */
+.lpv-director-body [role='tabpanel']:focus, .lpv-director-body .lpv-save-step:focus { outline: none; }
+.lpv-director-body .lpv-sec { padding-inline: 2px; }
+
+/* Slider: one row (name ··· value), thin track below. */
+.lpv-director .lpv-slider { gap: 2px; padding: 2px 0; }
+.lpv-director .lpv-slider-head { align-items: center; gap: 8px; font-size: 12.5px; color: rgba(236, 228, 255, 0.88); }
+.lpv-director .lpv-slider-number {
+  width: 58px; min-height: 28px; padding: 3px 6px; text-align: right; border-radius: 7px;
+  border: 1px solid transparent; background: rgba(255, 255, 255, 0.05); color: #f4efff; font-size: 12.5px;
+  -moz-appearance: textfield; appearance: textfield;
+}
+.lpv-director .lpv-slider-number::-webkit-inner-spin-button, .lpv-director .lpv-slider-number::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.lpv-director .lpv-slider-number:hover { border-color: rgba(200, 160, 255, 0.3); }
+.lpv-director .lpv-slider-number:focus-visible { outline: none; border-color: #b77bff; background: rgba(183, 123, 255, 0.12); }
+.lpv-director .lpv-slider input[type='range'] {
+  -webkit-appearance: none; appearance: none; height: 22px; margin: 0; background: transparent; cursor: pointer;
+}
+.lpv-director .lpv-slider input[type='range']::-webkit-slider-runnable-track { height: 3px; border-radius: 3px; background: rgba(210, 185, 255, 0.22); }
+.lpv-director .lpv-slider input[type='range']::-moz-range-track { height: 3px; border-radius: 3px; background: rgba(210, 185, 255, 0.22); }
+.lpv-director .lpv-slider input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%;
+  background: #f4ecff; border: 2px solid #a86bff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); transition: transform 0.15s ease;
+}
+.lpv-director .lpv-slider input[type='range']::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #f4ecff; border: 2px solid #a86bff; }
+.lpv-director .lpv-slider input[type='range']:active::-webkit-slider-thumb { transform: scale(1.2); }
+.lpv-director .lpv-slider input[type='range']:focus-visible { outline: 2px solid rgba(183, 123, 255, 0.6); outline-offset: 2px; border-radius: 4px; }
+@media (pointer: coarse) {
+  .lpv-director .lpv-slider input[type='range'] { height: 32px; }
+  .lpv-director .lpv-slider input[type='range']::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8.5px; }
+  .lpv-director .lpv-slider-number { min-height: 32px; }
+}
+
+/* Chips and small buttons: one calm size. */
+.lpv-director .lpv-chip { min-height: 32px; padding: 0 12px; border-radius: 10px; font-size: 12.5px; font-weight: 550; }
+.lpv-director .lpv-chip-row { gap: 6px; flex-wrap: wrap; }
+.lpv-director .lpv-btn-sm { min-height: 32px; border-radius: 10px; font-size: 12.5px; }
+.lpv-layer-eye, .lpv-layer-swap, .lpv-layer-del { display: grid; place-items: center; color: rgba(230, 215, 255, 0.75); }
+.lpv-layer-row.hidden .lpv-layer-eye { color: rgba(230, 215, 255, 0.4); }
+.lpv-layer-controls { gap: 10px; }
+
+/* ── Neutral creator theme: graphite greys like a photo editor, violet only for what is active ── */
+.lpv-director {
+  --vr-glass: linear-gradient(180deg, rgba(32, 31, 37, 0.96), rgba(24, 23, 28, 0.97));
+  --vr-glass-solid: #1d1c22;
+  --vr-card: #26252c;
+  --vr-line: rgba(255, 255, 255, 0.08);
+  --vr-line-strong: rgba(255, 255, 255, 0.18);
+  --vr-text: #ecebf0;
+  --vr-dim: #9e9ba8;
+  --vr-violet: #9b7bff;
+  --vr-accent: #8a6cf0;
+  --vr-glow: none;
+  background: var(--vr-glass); border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 18px 50px -18px rgba(0, 0, 0, 0.75);
+  color: var(--vr-text);
+}
+.lpv-director small, .lpv-director .lpv-hint, .lpv-director .lpv-note { color: var(--vr-dim); }
+.lpv-director .lpv-check, .lpv-director .lpv-slider-head { color: #dddbe3; }
+.lpv-director .lpv-field-label { color: #b5b2be; text-transform: none; }
+.lpv-director-head { border-bottom: 1px solid var(--vr-line); padding-bottom: 8px; }
+.lpv-director-head :is(.lpv-undo, .lpv-editor-link), .lpv-director .lpv-icon-btn { background: #2a2930; border: 1px solid var(--vr-line); box-shadow: none !important; color: #e6e4ec; }
+.lpv-director-head .lpv-editor-link { background: #322f3d; }
+
+/* Steps: a quiet segmented control; the chosen step is a lighter grey with a violet mark. */
+.lpv-step-nav { background: #141318; border: 1px solid var(--vr-line); border-radius: 12px; padding: 3px; }
+.lpv-step-nav button { border-radius: 9px; color: #a9a6b3; font-weight: 600; }
+.lpv-step-nav button.active { background: #34323b; color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 -2px 0 var(--vr-violet) !important; }
+.lpv-step-nav button:not(.active):hover { background: rgba(255, 255, 255, 0.05); color: #e6e4ec; }
+.lpv-step-nav .lpv-tab-done, .lpv-step-nav button.active .lpv-tab-done { background: #7ddca4; }
+
+/* Sections separated by a hairline, cards a step lighter than the panel. */
+.lpv-director-body .lpv-sec > h4 { padding-bottom: 6px; border-bottom: 1px solid var(--vr-line); }
+.lpv-step-no { background: #3a3744 !important; color: #fff !important; box-shadow: none !important; }
+.lpv-add-row button { background: var(--vr-card); border: 1px solid var(--vr-line); color: #e6e4ec; border-radius: 10px; }
+.lpv-add-row button:not(:disabled):hover { background: #2e2d35; border-color: var(--vr-line-strong); }
+.lpv-layer-row, .lpv-layer-row.pinned { background: var(--vr-card); border: 1px solid var(--vr-line); border-radius: 10px; }
+.lpv-layer-row.selected { background: #2f2c3a; border-color: rgba(155, 123, 255, 0.7); }
+.lpv-layer-icon { background: #33313a !important; }
+.lpv-layer-controls { background: #222127; border: 1px solid var(--vr-line); border-radius: 12px; }
+.lpv-director .lpv-chip { background: #2a2930; border: 1px solid var(--vr-line); color: #d8d6de; box-shadow: none; }
+.lpv-director .lpv-chip.active { background: #3a3550; border-color: rgba(155, 123, 255, 0.75); color: #fff; }
+.lpv-director .lpv-btn-sm, .lpv-director .lpv-next-step { background: #2a2930; border: 1px solid var(--vr-line); color: #e6e4ec; box-shadow: none; }
+.lpv-director :is(input:not([type]), input[type="text"], select, textarea) { background: #16151a; border-color: var(--vr-line); }
+.lpv-director .lpv-slider-number { background: #16151a; color: #ecebf0; }
+.lpv-director .lpv-slider input[type='range']::-webkit-slider-runnable-track { background: rgba(255, 255, 255, 0.14); }
+.lpv-director .lpv-slider input[type='range']::-moz-range-track { background: rgba(255, 255, 255, 0.14); }
+.lpv-director .lpv-slider input[type='range']::-webkit-slider-thumb { background: #f2f1f5; border-color: var(--vr-violet); }
+.lpv-director details.lpv-advanced, .lpv-director .lpv-cloud-publishing { background: var(--vr-card); border: 1px solid var(--vr-line); border-radius: 12px; }
+
+/* Smoother touch: no tap flash or double-tap zoom on controls, sliders follow the finger directly. */
+.lpv-root :is(button, a, input, select, label, summary) { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.lpv-director .lpv-slider input[type='range'] { touch-action: pan-y; }
+.lpv-layer-drag { touch-action: none; cursor: grab; }
+.lpv-layer-drag:active { cursor: grabbing; }
+.lpv-layer-row { transition: transform 0.18s ease, background-color 0.18s ease, border-color 0.18s ease; }
+.lpv-director-body { scroll-behavior: smooth; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.lpv-director :is(button, .lpv-chip) { transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease; }
+.lpv-director :is(button, .lpv-chip):active:not(:disabled) { transform: scale(0.97); }
+
+/* Floating controls: same calm greys as the panel, and smaller while untouched for 3 s. */
+.lpv-mode-switch, .lpv-playback-bar, .lpv-viewer-playback, .lpv-viewer-nav {
+  background: rgba(29, 28, 34, 0.9); border: 1px solid rgba(255, 255, 255, 0.08); box-shadow: 0 14px 40px -16px rgba(0, 0, 0, 0.7);
+  /* 'scale' (not transform) so the shrink never undoes how each bar is centred. */
+  transition: scale 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.45s ease;
+}
+.lpv-mode-switch button[aria-pressed='true'] { background: #3a3550 !important; color: #fff; border-color: rgba(155, 123, 255, 0.7) !important; box-shadow: none !important; }
+.lpv-mode-switch button[aria-pressed='false'] { background: #26252c; color: #d8d6de; border-color: rgba(255, 255, 255, 0.08); }
+.lpv-playback-bar .lpv-btn-action, .lpv-viewer-playback .lpv-btn-action { background: #3a3550; border: 1px solid rgba(155, 123, 255, 0.6); color: #fff; box-shadow: none; }
+.lpv-playback-bar .lpv-btn-icon, .lpv-viewer-playback .lpv-btn-icon { background: #26252c; border: 1px solid rgba(255, 255, 255, 0.1); color: #ecebf0; }
+.lpv-idle .lpv-mode-switch { scale: 0.78; opacity: 0.72; transform-origin: 0 100%; } /* centred with translateX(-50%): origin 0 keeps it centred */
+.lpv-idle :is(.lpv-playback-bar, .lpv-viewer-playback) { scale: 0.82; opacity: 0.72; transform-origin: 0 100%; }
+.lpv-idle .lpv-viewer-nav { scale: 0.82; opacity: 0.72; }
+@media (prefers-reduced-motion: reduce) { .lpv-mode-switch, .lpv-playback-bar, .lpv-viewer-playback, .lpv-viewer-nav { transition: none; } }
+.lpv-add-row.lpv-add-row-simple { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.lpv-add-row-simple button { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 600; }
+.lpv-add-row-simple .lpv-add-main { background: #3a3550; border-color: rgba(155, 123, 255, 0.6); color: #fff; }
+.lpv-add-row-simple .lpv-add-main:not(:disabled):hover { background: #433d5e; }

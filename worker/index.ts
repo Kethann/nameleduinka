@@ -1,6 +1,6 @@
 import { decode } from '@msgpack/msgpack';
 import { parsePoster, resolveManifest, type Poster } from '../src/content/schema';
-import { CLOUD_CAPACITY, cloudMediaType, cloudPath, MAX_CLOUD_FILE, MAX_CLOUD_PROJECT, MAX_CLOUD_PROJECTS, MAX_CLOUD_TARGET, posterPaths, type CloudStorage } from '../src/content/cloudContract';
+import { CLOUD_CAPACITY, cloudMediaType, cloudPath, MAX_CLOUD_FILE, MAX_CLOUD_PROJECT, MAX_CLOUD_TARGET, posterPaths, type CloudStorage } from '../src/content/cloudContract';
 import { accessConfigured, creatorIdentity, type AccessConfig } from './access';
 
 // Narrow structural binding types keep the browser and Worker type environments separate.
@@ -20,7 +20,6 @@ interface Revision { revision: string; keys: string[] }
 interface Project extends Revision { id: string; title: string; updatedAt: number; poster: Poster; previous?: Revision }
 interface Catalog { projects: Project[] }
 const INDEX = 'catalog.json';
-const MAX_PROJECTS = MAX_CLOUD_PROJECTS;
 class Problem extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 const reply = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 async function catalog(env: Env): Promise<{ data: Catalog; etag?: string }> {
@@ -48,13 +47,13 @@ async function cleanAbandoned(env: Env): Promise<void> {
 /** Measure the stored files: each project's live revision, its kept previous revision, and leftovers. */
 async function storage(env: Env): Promise<CloudStorage> {
   const projects = (await catalog(env)).data.projects;
-  const base = { capacity: CLOUD_CAPACITY, projectLimit: MAX_PROJECTS };
+  const base = { capacity: CLOUD_CAPACITY };
   if (!env.ARX_MEDIA.list) {
     return { ...base, used: 0, other: 0, measured: false, projects: projects.map((p) => ({ id: p.id, title: p.title, bytes: 0, previousBytes: 0 })) };
   }
   const sizes = new Map<string, number>();
   let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < 200; page++) {
     const listed = await env.ARX_MEDIA.list({ prefix: 'projects/', limit: 1000, cursor });
     for (const o of listed.objects) sizes.set(o.key, o.size ?? 0);
     if (!listed.truncated || !listed.cursor) break;
@@ -88,18 +87,18 @@ async function publish(request: Request, env: Env, id: string): Promise<Response
   // Count actual streamed bytes as well as Content-Length (which may be absent or false).
   let received = 0;
   const limit = MAX_CLOUD_PROJECT + 512 * 1024;
-  if (Number(request.headers.get('Content-Length')) > limit) throw new Problem('Project exceeds the 48 MB cloud limit.', 413);
+  if (Number(request.headers.get('Content-Length')) > limit) throw new Problem('This project is over 95 MB, the most one upload can carry. Use shorter or smaller videos.', 413);
   const body = request.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       received += chunk.byteLength;
-      if (received > limit) throw new Problem('Project exceeds the 48 MB cloud limit.', 413);
+      if (received > limit) throw new Problem('This project is over 95 MB, the most one upload can carry. Use shorter or smaller videos.', 413);
       controller.enqueue(chunk);
     },
   }));
   if (!body || !request.headers.get('Content-Type')?.startsWith('multipart/form-data;')) throw new Problem('Upload a project with its media.');
   let form: FormData;
   try { form = await new Response(body, { headers: { 'Content-Type': request.headers.get('Content-Type')! } }).formData(); }
-  catch { if (received > limit) throw new Problem('Project exceeds the 48 MB cloud limit.', 413); throw new Problem('The upload was incomplete or invalid. Please try again.'); }
+  catch { if (received > limit) throw new Problem('This project is over 95 MB, the most one upload can carry. Use shorter or smaller videos.', 413); throw new Problem('The upload was incomplete or invalid. Please try again.'); }
   const metadata = form.get('poster');
   if (typeof metadata !== 'string' || metadata.length > 200000) throw new Problem('Invalid project metadata.');
   let input: unknown;
@@ -109,7 +108,7 @@ async function publish(request: Request, env: Env, id: string): Promise<Response
   const poster = parsed.value;
   if (poster.unlisted || poster.gift) throw new Problem('Private gifts cannot be published to the public library.');
   const paths = posterPaths(poster);
-  if (paths.length > 36 || paths.some((p) => !cloudPath(id, p) || !cloudMediaType(p))) throw new Problem('Unsupported media paths or file format, or more than 36 files. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM or MOV.');
+  if (paths.some((p) => !cloudPath(id, p) || !cloudMediaType(p))) throw new Problem('Unsupported media paths or file format. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM or MOV.');
   const target = form.get('target');
   if (!(target instanceof Blob) || !target.size || target.size > MAX_CLOUD_TARGET) throw new Problem('Missing or oversized scan target.');
   let mind: { v?: number; dataList?: { targetImage?: { width?: number; height?: number }; matchingData?: unknown[]; trackingData?: unknown[] }[] };
@@ -120,15 +119,18 @@ async function publish(request: Request, env: Env, id: string): Promise<Response
   let size = target.size;
   for (const path of paths) {
     const file = form.get(path);
-    if (!(file instanceof Blob) || !file.size || file.size > MAX_CLOUD_FILE || form.getAll(path).length !== 1) throw new Problem(`Missing or oversized media: ${path}. Each file must be under 24 MB.`);
+    if (!(file instanceof Blob) || !file.size || file.size > MAX_CLOUD_FILE || form.getAll(path).length !== 1) throw new Problem(`Missing or oversized media: ${path}. A project can be up to 95 MB in all.`);
     size += file.size;
   }
-  if (size > MAX_CLOUD_PROJECT || [...form.keys()].length !== paths.length + 2) throw new Problem('Project exceeds 48 MB or contains unexpected files.', 413);
+  if (size > MAX_CLOUD_PROJECT || [...form.keys()].length !== paths.length + 2) throw new Problem('This project is over 95 MB or contains unexpected files.', 413);
   const expectedHeader = request.headers.get('If-Match');
   if (!expectedHeader) throw new Problem('Refresh the online list before publishing.', 428);
   const expected = expectedHeader === 'new' ? null : expectedHeader;
   const old = (await catalog(env)).data.projects.find((p) => p.id === id);
   if ((old?.revision ?? null) !== expected) throw new Problem('This project changed online. Refresh the online list.', 409);
+  // The only limit is the space itself: refuse only if this upload would not fit.
+  const space = await storage(env);
+  if (space.measured && space.used + size > space.capacity) throw new Problem('Cloud storage is full. Remove an online project to make space.', 507);
   const revision = crypto.randomUUID();
   const prefix = `projects/${id}/${revision}/`;
   const keys: string[] = [];
@@ -144,7 +146,6 @@ async function publish(request: Request, env: Env, id: string): Promise<Response
     const project: Project = { id, title: poster.title, poster, revision, updatedAt: Date.now(), keys,
       previous: old ? { revision: old.revision, keys: old.keys } : undefined };
     await changeCatalog(env, id, expected, (data) => {
-      if (!old && data.projects.length >= MAX_PROJECTS) throw new Problem('The cloud library is limited to 10 projects. Remove one first.', 409);
       data.projects = [...data.projects.filter((p) => p.id !== id), project];
     });
     committed = true;

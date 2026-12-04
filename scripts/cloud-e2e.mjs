@@ -98,7 +98,7 @@ try {
   assert.equal(library.projects.length, 1); const project = library.projects[0];
   fs.mkdirSync('.e2e', { recursive: true });
   // The storage meter measures the real stored files and shows the project.
-  await creator.waitForFunction(() => /1 of 10 projects/.test(document.querySelector('.lpv-storage')?.textContent ?? ''), { timeout: 30000 });
+  await creator.waitForFunction(() => /\b1 project\b/.test(document.querySelector('.lpv-storage')?.textContent ?? ''), { timeout: 30000 });
   assert(await creator.$eval('.lpv-storage', (el) => !/^0 MB/.test(el.querySelector('.lpv-storage-total strong').textContent) && el.querySelectorAll('.lpv-storage-bar span').length === 1));
   await creator.$eval('.lpv-storage', (el) => el.scrollIntoView({ block: 'center' }));
   await creator.screenshot({ path: '.e2e/cloud-storage-phone.png' });

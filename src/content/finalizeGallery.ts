@@ -1,5 +1,7 @@
 import { timeoutSignal } from '../lib/signals';
-import { draftProblems, draftsToManifest, getDraft, listDrafts, saveDraft, type Draft } from './drafts';
+import { fitsOnDevice } from '../lib/deviceStorage';
+import { MAX_CLOUD_FILE } from './cloudContract';
+import { draftProblems, draftsToManifest, getDraft, saveDraft, type Draft } from './drafts';
 import { prepareGalleryExperience } from './prepareGalleryExperience';
 import type { GallerySettings, GalleryText, GalleryViewMode } from './gallerySettings';
 import { posterSchema } from './schema';
@@ -25,7 +27,6 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   }
   const existing = snapshot.id ? await getDraft(snapshot.id) : undefined;
   if (snapshot.id && !existing?.poster.gallery) throw new Error('The saved gallery is missing. Save a new experience instead.');
-  if (!existing && (await listDrafts()).length >= 5) throw new Error('Five drafts are already saved. Remove one in Creator first.');
   const id = existing?.id ?? `gallery-${crypto.randomUUID()}`;
   if (!snapshot.artwork.size || snapshot.artwork.size > 24 * 1024 * 1024) throw new Error('Choose a target image smaller than 24 MB.');
   const imageExtension = ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif',
@@ -39,7 +40,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
       if (!response.ok) throw new Error(`Could not save ${item.name}.`);
       const blob = await response.blob();
       if (!blob.size) throw new Error(`${item.name} is empty.`);
-      if (blob.size > 24 * 1024 * 1024) throw new Error(`${item.name} is larger than 24 MB. Choose a smaller file.`);
+      if (blob.size > MAX_CLOUD_FILE) throw new Error(`${item.name} is larger than 95 MB. Choose a smaller file.`);
       const extensions: Record<string, string> = {
         'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogv',
         'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -68,6 +69,9 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
     const ready = await prepareGalleryExperience(pack.manifest.posters[0]!, timeoutSignal(90000));
     ready.release();
   } finally { pack.release(); }
+  // No limit on how many projects: only the device's own free space counts.
+  const bytes = Object.values(files).reduce((a, f) => a + f.size, 0) + data.length;
+  if (!(await fitsOnDevice(bytes))) throw new Error('This device is out of storage space. Remove a saved project or free up space, then try again.');
   await saveDraft(draft);
   return draft;
 }

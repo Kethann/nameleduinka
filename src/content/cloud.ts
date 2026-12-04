@@ -31,7 +31,6 @@ export function buildCloudUpload(draft: Draft): FormData {
   if (draft.id !== draft.poster.id || draft.poster.unlisted || draft.poster.gift) throw new Error('Only public projects can be published to the scan library.');
   if (!draft.target?.length || draft.target.length > MAX_CLOUD_TARGET) throw new Error('The scan target is missing or exceeds 2 MB.');
   const paths = posterPaths(draft.poster);
-  if (paths.length > 36) throw new Error('A cloud project can contain up to 36 media files.');
   const form = new FormData();
   form.append('poster', JSON.stringify(draft.poster));
   form.append('target', new Blob([new Uint8Array(draft.target)], { type: 'application/octet-stream' }), 'target.mind');
@@ -39,11 +38,11 @@ export function buildCloudUpload(draft: Draft): FormData {
   for (const path of paths) {
     const file = draft.files[path];
     if (!cloudPath(draft.id, path) || !cloudMediaType(path)) throw new Error('Unsupported cloud file format. Use PNG, JPEG, WebP, AVIF, GIF, MP4, WebM or MOV.');
-    if (!file?.size || file.size > MAX_CLOUD_FILE) throw new Error('Each cloud media file must be under 24 MB.');
+    if (!file?.size || file.size > MAX_CLOUD_FILE) throw new Error('A media file is empty or bigger than 95 MB.');
     total += file.size;
     form.append(path, file, path.split('/').pop()!);
   }
-  if (total > MAX_CLOUD_PROJECT) throw new Error('This project exceeds the 48 MB cloud limit. Use shorter or smaller videos.');
+  if (total > MAX_CLOUD_PROJECT) throw new Error('This project is over 95 MB, the most one upload can carry. Use shorter or smaller videos.');
   return form;
 }
 

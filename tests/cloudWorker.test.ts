@@ -114,7 +114,7 @@ describe('private R2 publishing', () => {
     expect(bucket.files.size).toBe(0);
   });
   it('rejects oversized requests before buffering them', async () => {
-    const request = upload(); request.headers.set('Content-Length', String(60 * 1024 * 1024));
+    const request = upload(); request.headers.set('Content-Length', String(97 * 1024 * 1024));
     expect((await handle(request, env)).status).toBe(413);
     expect(bucket.files.size).toBe(0);
   });
@@ -191,8 +191,8 @@ describe('cloud storage meter', () => {
     const first = await (await handle(upload(), env)).json();
     let value = await (await storage()).json();
     expect(value.measured).toBe(true);
-    expect(value.projectLimit).toBe(10);
-    expect(value.capacity).toBe(10 * 50 * 1024 * 1024);
+    expect(value.projectLimit).toBeUndefined(); // no project count limit, only the space
+    expect(value.capacity).toBe(10 * 1024 * 1024 * 1024);
     expect(value.projects).toHaveLength(1);
     const files = [...bucket.files.entries()].filter(([k]) => k.startsWith('projects/')).reduce((a, [, v]) => a + v.bytes.length, 0);
     expect(value.projects[0].bytes).toBe(files);

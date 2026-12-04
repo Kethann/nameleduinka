@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { gallerySettingsSchema, galleryTextSchema, TEXT_LAYER_LIMIT } from './gallerySettings';
+import { gallerySettingsSchema, galleryTextSchema } from './gallerySettings';
 import { formatIssues, recipeSchema, type ParseResult } from '../effects/recipe';
 
 /**
@@ -106,9 +106,9 @@ export const posterSchema = z.object({
     defaultMode: z.enum(['camera', 'hand']).default('camera'),
     /** Legacy field. Every layer type now plays together; 'mixed' is written by new projects. */
     mode: z.enum(['video', 'photos', 'mixed']).default('mixed'),
-    clips: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).max(4).default([]),
-    photos: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).max(12).default([]),
-    texts: z.array(galleryTextSchema).max(TEXT_LAYER_LIMIT).default([]),
+    clips: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).default([]),
+    photos: z.array(z.object({ src: mediaSrc, name: z.string().max(200) })).default([]),
+    texts: z.array(galleryTextSchema).default([]),
   }).refine((g) => g.clips.length + g.photos.length + g.texts.length > 0,
     'Add at least one layer: a video, a picture or some text.').optional(),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'id: lowercase letters, digits and dashes'),

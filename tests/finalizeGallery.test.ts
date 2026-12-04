@@ -60,10 +60,14 @@ describe('finalize gallery', () => {
     const updated = await finalizeGallery({ ...snapshot(), id: old.id, title: 'Corrected' }, vi.fn());
     expect(updated.id).toBe(old.id); expect(updated.poster.title).toBe('Corrected');
   });
-  it('requires media and respects the five-draft storage limit', async () => {
+  it('requires media, has no project count limit, and stops only when the device is out of space', async () => {
     await expect(finalizeGallery({ ...snapshot(), clips: [], photos: [] }, vi.fn())).rejects.toThrow('at least one layer');
-    vi.mocked(listDrafts).mockResolvedValue(new Array(5).fill({}));
-    await expect(finalizeGallery(snapshot(), vi.fn())).rejects.toThrow('Five drafts');
+    vi.mocked(listDrafts).mockResolvedValue(new Array(40).fill({}));
+    await expect(finalizeGallery(snapshot(), vi.fn())).resolves.toBeTruthy(); // the 41st project saves
+    vi.mocked(saveDraft).mockClear();
+    vi.stubGlobal('navigator', { ...navigator, storage: { estimate: async () => ({ usage: 999, quota: 1000 }) } });
+    await expect(finalizeGallery(snapshot(), vi.fn())).rejects.toThrow('out of storage space');
     expect(saveDraft).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

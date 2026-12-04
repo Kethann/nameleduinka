@@ -20,8 +20,11 @@ describe('creator cloud client', () => {
       expect(() => buildCloudUpload(changed)).toThrow();
     }
     expect(cloudPath('test', 'test/picture.png')).toBe(true);
-    const large = draft(); large.files['test/clip.mp4'] = new Blob([new Uint8Array(24 * 1024 * 1024 + 1)]);
-    expect(() => buildCloudUpload(large)).toThrow('24 MB');
+    // A 30 MB video is fine now (no small per-file cap); only one upload's 95 MB maximum applies.
+    const big = draft(); big.files['test/clip.mp4'] = new Blob([new Uint8Array(30 * 1024 * 1024)]);
+    expect(() => buildCloudUpload(big)).not.toThrow();
+    const large = draft(); large.files['test/clip.mp4'] = new Blob([new Uint8Array(95 * 1024 * 1024 + 1)]);
+    expect(() => buildCloudUpload(large)).toThrow('95 MB');
   });
   it('recognizes an Access redirect and server failures without claiming publication', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 302 })));
