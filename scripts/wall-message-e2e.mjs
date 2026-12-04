@@ -18,11 +18,14 @@ try {
   await page.waitForSelector('#wall-message');
   await page.evaluate(async () => { await document.fonts.load('500 100px "Wall Handwriting"'); });
   assert(await page.evaluate(() => document.fonts.check('500 100px "Wall Handwriting"')));
-  await page.type('#wall-message', 'Every little moment\nis a memory worth keeping.');
   const click = async (text) => {
     const button = await page.waitForSelector(`button::-p-text(${text})`);
     await button.click();
   };
+  // The message lives in the Look step, folded away until used.
+  await page.click('.lpv-step-nav button::-p-text(Look)');
+  await page.$eval('#wall-message', (el) => { el.closest('details').open = true; });
+  await page.type('#wall-message', 'Every little moment\nis a memory worth keeping.');
   const rendered = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await click('View message');
   await rendered();

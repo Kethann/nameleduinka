@@ -19,6 +19,7 @@ import { loadScanLibrary } from '../../../content/scanLibrary';
 import { prepareGalleryExperience, type PreparedGalleryExperience } from '../../../content/prepareGalleryExperience';
 import { describeCameraError, openBackCamera, requestMotionPermission, stopStream } from '../../../lib/device';
 import { InnerParticleField } from './InnerParticleField';
+import { Icon } from './Icon';
 
 type Stage = 'loading' | 'idle' | 'scanning' | 'matching' | 'preparing' | 'ready' | 'opening' | 'error';
 interface Props {
@@ -106,8 +107,8 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
         setStage('idle');
         setMessage(
           allowUpload
-            ? 'Use the camera or upload a picture to find a saved experience.'
-            : 'Use the camera to find a saved experience.',
+            ? 'Use the camera or upload your picture.'
+            : 'Use the camera to scan your picture.',
         );
 
         // Pre-index 224x224 reference artwork embeddings in the background for cosine-similarity matching
@@ -398,9 +399,9 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     >
       <div ref={dialog} className="lpv-scan-card">
         <div className="lpv-scan-head">
-          <h3 id="scan-title">{giftIntro ? 'A gift for you' : 'Find your experience'}</h3>
-          <button type="button" className="lpv-btn-sm" disabled={stage === 'opening'} onClick={onClose}>
-            Close
+          <h3 id="scan-title">{giftIntro ? 'A gift for you' : 'Scan your picture'}</h3>
+          <button type="button" className="lpv-icon-btn" disabled={stage === 'opening'} onClick={onClose} title="Close">
+            <Icon name="close" /><span className="lpv-sr">Close</span>
           </button>
         </div>
 
@@ -413,7 +414,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
               void camera();
             }}
           >
-            Use camera
+            <Icon name="camera" /> Use camera
           </button>
           {allowUpload && (
             <>
@@ -423,7 +424,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
                 disabled={busy || !library.current}
                 onClick={() => input.current?.click()}
               >
-                Upload picture
+                <Icon name="upload" /> Upload picture
               </button>
               <input
                 ref={input}
@@ -451,7 +452,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
           ) : (
             stage !== 'scanning' && (
               <div className="lpv-scan-placeholder">
-                {title || (allowUpload ? 'Camera or picture upload' : 'Scan your printed picture')}
+                {title || <Icon name="scan" size={40} />}
               </div>
             )
           )}
@@ -480,7 +481,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
           <div className="lpv-gift-intro" data-testid="matched-gift-intro">
             {gift.message && <p className="lpv-gift-message">{gift.message}</p>}
             {gift.from && <p>From {gift.from}</p>}
-            <p>Your gift is ready. Open it when you are ready.</p>
+            <p>Your gift is ready.</p>
           </div>
         )}
         <p className="lpv-scan-status" role="status" aria-live="polite">
@@ -499,7 +500,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
           <span className="lpv-xp-smoke" aria-hidden="true"><i /><i /><i /><i /></span>
           {stage === 'opening' ? 'Opening…' : giftIntro ? 'Open gift' : 'Experience it'}
         </button>
-        <small>Only pictures with a saved experience can open. Your upload is used for matching, not editing.</small>
+        <small>Only saved pictures can open.</small>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { controlValue } from '../../../content/controlValue';
 import { layerKey, moveItem, orderedLayers } from '../../../content/layerOrder';
 import { WALL_MESSAGE_LIMIT } from '../../../content/wallMessage';
@@ -6,6 +6,7 @@ import {
   DEFAULT_MEDIA_PLACEMENT, TEXT_LAYER_LENGTH, TEXT_LAYER_LIMIT, type GalleryText, type MediaPlacement,
 } from '../../../content/gallerySettings';
 import type { CameraPreset, ExtractionOrder, PaintFinish, PhotoFrame, TextLayer, VideoClip, VfxSettings, WallStyle } from '../types';
+import { Icon, type IconName } from './Icon';
 
 type PlacementKey = 'videoPlacements' | 'photoPlacements' | 'textPlacements';
 interface LayerRow { key: string; kind: 'artwork' | 'video' | 'photo' | 'text'; index: number; name: string; thumb?: string }
@@ -28,6 +29,8 @@ interface VfxDirectorPanelProps {
   onRemoveVideo: (id: string) => void;
   onAddPhotos: (files: FileList) => void;
   onRemovePhoto: (id: string) => void;
+  onReplacePhoto: (id: string, file: File) => void;
+  onReplaceVideo: (id: string, file: File) => void;
   onAddText: (text: GalleryText) => void;
   onRemoveText: (id: string) => void;
   onClearLayers: () => void;
@@ -36,12 +39,23 @@ interface VfxDirectorPanelProps {
 const PLACEMENT_KEY: Record<'video' | 'photo' | 'text', PlacementKey> = { video: 'videoPlacements', photo: 'photoPlacements', text: 'textPlacements' };
 const KIND_LABEL = { artwork: 'Picture frame', video: 'Video', photo: 'Picture', text: 'Text' } as const;
 
+type Step = 'picture' | 'layers' | 'look' | 'save';
+/** A fold that opens by itself when it already holds something (once, when it appears). */
+const openWhen = (filled: boolean) => (el: HTMLDetailsElement | null) => {
+  if (el && !el.dataset.ready) { el.dataset.ready = '1'; el.open = filled; }
+};
+const STEPS: Array<[Step, string]> = [['picture', 'Picture'], ['layers', 'Layers'], ['look', 'Look'], ['save', 'Save']];
+const STEP_ICON: Record<Step, IconName> = { picture: 'image', layers: 'layers', look: 'sparkle', save: 'cloud' };
+
 export function VfxDirectorPanel({
   children, busy, canUndo, onUndo, previewRevision = 0, onViewMessage, settings, hasTarget,
   photoFrames, videoClips, textLayers, onChangeSettings, onUploadArtwork, onAddVideos, onRemoveVideo,
-  onAddPhotos, onRemovePhoto, onAddText, onRemoveText, onClearLayers,
+  onAddPhotos, onRemovePhoto, onReplacePhoto, onReplaceVideo, onAddText, onRemoveText, onClearLayers,
 }: VfxDirectorPanelProps) {
   const [open, setOpen] = useState(true);
+  // One step on screen at a time: Picture, Layers, Look, Save.
+  const [step, setStep] = useState<Step>('picture');
+  const focusStep = useRef(false);
   const [selectedKey, setSelectedKey] = useState('');
   const [composer, setComposer] = useState(false);
   const [draftText, setDraftText] = useState('');
@@ -110,39 +124,75 @@ export function VfxDirectorPanel({
   const artInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const replacing = useRef<LayerRow | null>(null);
+  const replaceRow = (row: LayerRow) => {
+    const input = replaceInputRef.current;
+    if (!input) return;
+    replacing.current = row;
+    input.accept = row.kind === 'video' ? 'video/mp4,video/webm,video/quicktime,video/*' : 'image/*';
+    input.click();
+  };
   const bodyId = useId();
   const targetStepRef = useRef<HTMLElement>(null);
   const mediaStepRef = useRef<HTMLElement>(null);
   const lookStepRef = useRef<HTMLElement>(null);
   const saveStepRef = useRef<HTMLDivElement>(null);
-  const jumpTo = (element: HTMLElement | null) => {
+  const stepRef: Record<Step, RefObject<HTMLElement | null>> = { picture: targetStepRef, layers: mediaStepRef, look: lookStepRef, save: saveStepRef };
+  const goTo = (next: Step) => { focusStep.current = true; setStep(next); };
+  useEffect(() => {
+    if (!focusStep.current) return;
+    focusStep.current = false;
+    const element = stepRef[step].current;
     if (!element) return;
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'start', behavior: 'instant' });
-  };
+  });
+  // After the first picture is added, guide straight on to the layers.
+  const hadTarget = useRef(hasTarget);
+  useEffect(() => {
+    if (hasTarget && !hadTarget.current && step === 'picture') setStep('layers');
+    hadTarget.current = hasTarget;
+  }, [hasTarget, step]);
+  const isPicture = settings.display !== 'object';
+  const next = (to: Step, label: string) => <button type="button" className="lpv-next-step" onClick={() => goTo(to)}>Next: {label} <Icon name="right" size={16} /></button>;
 
   return (
     <aside className={`lpv-director ${open ? 'open' : 'collapsed'}`} aria-label="VFX Director">
       <div className="lpv-director-head">
         <button type="button" className="lpv-director-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={bodyId}>
           <span>Creator</span>
-          <span>{open ? '▾' : '▸'}</span>
+          <Icon name={open ? 'down' : 'right'} size={16} />
         </button>
         <button type="button" className="lpv-undo" onClick={onUndo} disabled={busy || !canUndo}
-          title="Undo settings, text or positioning. Adding or removing layers is not undone." aria-label="Undo edit">↶ Undo</button>
-        <a className="lpv-editor-link" href="#/">Viewer</a>
+          title="Undo last edit" aria-label="Undo edit"><Icon name="undo" /><span>Undo</span></button>
+        <a className="lpv-editor-link" href="#/" title="Open the viewer"><Icon name="eye" /><span>Viewer</span></a>
       </div>
 
       {open && (
         <div className="lpv-director-body" id={bodyId}>
-          <nav className="lpv-step-nav" aria-label="Creator steps">
-            <button type="button" onClick={() => jumpTo(targetStepRef.current)}>Picture</button>
-            <button type="button" onClick={() => jumpTo(mediaStepRef.current)}>Layers</button>
-            <button type="button" onClick={() => jumpTo(lookStepRef.current)}>Look</button>
-            <button type="button" onClick={() => jumpTo(saveStepRef.current)}>Save</button>
+          <nav className="lpv-step-nav" aria-label="Creator steps" role="tablist" onKeyDown={(event) => {
+            // Arrow keys, Home and End move between steps, as in any tab list.
+            const index = STEPS.findIndex(([id]) => id === step);
+            const to = event.key === 'ArrowRight' ? (index + 1) % STEPS.length : event.key === 'ArrowLeft' ? (index + STEPS.length - 1) % STEPS.length
+              : event.key === 'Home' ? 0 : event.key === 'End' ? STEPS.length - 1 : -1;
+            if (to < 0) return;
+            event.preventDefault();
+            setStep(STEPS[to]![0]);
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[to]?.focus();
+          }}>
+            {STEPS.map(([id, label]) => (
+              <button key={id} type="button" role="tab" id={`${bodyId}-tab-${id}`} aria-controls={`${bodyId}-panel-${id}`}
+                aria-selected={step === id} tabIndex={step === id ? 0 : -1} className={step === id ? 'active' : ''}
+                onClick={() => goTo(id)}>
+                <Icon name={STEP_ICON[id]} size={17} />
+                <span>{label}</span>
+                {((id === 'picture' && hasTarget) || (id === 'layers' && layerCount > 0)) && <span className="lpv-tab-done" aria-hidden="true" />}
+              </button>
+            ))}
           </nav>
           <fieldset className="lpv-creator-fields" disabled={busy}>
-          <section className="lpv-sec lpv-target-step" ref={targetStepRef} tabIndex={-1} aria-label="Target image">
+          <section role="tabpanel" id={`${bodyId}-panel-picture`} aria-labelledby={`${bodyId}-tab-picture`} className="lpv-sec lpv-target-step" ref={targetStepRef} tabIndex={-1} aria-label="Target image" hidden={step !== 'picture'}>
             <h4><span className="lpv-step-no">1</span> Your picture {hasTarget && <span className="lpv-done" aria-label="done">✓</span>}</h4>
             <small>The picture people will scan.</small>
             <input ref={artInputRef} aria-label="Upload artwork" type="file" accept="image/*" hidden
@@ -156,25 +206,26 @@ export function VfxDirectorPanel({
                   onClick={() => onChangeSettings({ display: id })}>{label}</button>
               ))}
             </div>
-            {settings.display === 'object' && <small>Upload a clear photo of the object's front: scanning matches that face. Hand view shows just the object, no room.</small>}
+            {settings.display === 'object' && <small>Use a clear photo of the front. No room is shown.</small>}
+            {hasTarget && next('layers', 'Layers')}
           </section>
 
-          <section className="lpv-sec lpv-media-step" ref={mediaStepRef} tabIndex={-1} aria-label="Reveal media">
+          <section role="tabpanel" id={`${bodyId}-panel-layers`} aria-labelledby={`${bodyId}-tab-layers`} className="lpv-sec lpv-media-step" ref={mediaStepRef} tabIndex={-1} aria-label="Reveal media" hidden={step !== 'layers'}>
             <h4><span className="lpv-step-no">2</span> Layers {layerCount > 0 && <span className="lpv-done" aria-label="done">✓</span>}</h4>
-            <small>Add videos, pictures or text, in any mix. They fly out of your picture one after another.</small>
+            <small>Videos, photos or text fly out of your picture.</small>
             <input ref={videoInputRef} aria-label="Upload video clips" type="file" accept="video/mp4,video/webm,video/quicktime,video/*" multiple hidden
               onChange={(e) => { if (e.target.files?.length) onAddVideos(e.target.files); e.target.value = ''; }} />
             <input ref={photoInputRef} aria-label="Upload photo layers" type="file" accept="image/*" multiple hidden
               onChange={(e) => { if (e.target.files?.length) onAddPhotos(e.target.files); e.target.value = ''; }} />
             <div className="lpv-add-row" role="group" aria-label="Add a layer">
               <button type="button" onClick={() => videoInputRef.current?.click()} disabled={videoClips.length >= 4}>
-                <span aria-hidden="true">▶</span>Video</button>
+                <Icon name="video" />Video</button>
               <button type="button" onClick={() => photoInputRef.current?.click()} disabled={photoFrames.length >= 12}>
-                <span aria-hidden="true">▣</span>Picture</button>
+                <Icon name="image" />Photo</button>
               <button type="button" aria-expanded={composer} onClick={() => setComposer((c) => !c)} disabled={textLayers.length >= TEXT_LAYER_LIMIT}>
-                <span aria-hidden="true">T</span>Text</button>
+                <Icon name="text" />Text</button>
             </div>
-            <small className="lpv-hint">Up to 4 videos, 12 pictures and {TEXT_LAYER_LIMIT} texts. Drag ⋮⋮ to set the order they play in.</small>
+            <small className="lpv-hint">Up to 4 videos, 12 photos, {TEXT_LAYER_LIMIT} texts. Drag ⋮⋮ to reorder. <Icon name="replace" size={12} /> swaps a file.</small>
 
             {composer && <div className="lpv-text-composer">
               <label className="lpv-field-label" htmlFor="new-text-layer">Your text</label>
@@ -190,6 +241,14 @@ export function VfxDirectorPanel({
               <button type="button" className="lpv-btn-wide primary" disabled={!draftText.trim()} onClick={addText}>Add text layer</button>
             </div>}
 
+            <input ref={replaceInputRef} aria-label="Replace layer file" type="file" hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0]; const row = replacing.current;
+                e.target.value = ''; replacing.current = null;
+                if (!file || !row) return;
+                if (row.kind === 'photo' && photoFrames[row.index]) onReplacePhoto(photoFrames[row.index]!.id, file);
+                if (row.kind === 'video' && videoClips[row.index]) onReplaceVideo(videoClips[row.index]!.id, file);
+              }} />
             <ul className="lpv-layer-list" aria-label="Your layers">
               {rows.map((row) => {
                 const hidden = !placementOf(row).visible;
@@ -216,6 +275,10 @@ export function VfxDirectorPanel({
                   </button>
                   <button type="button" className="lpv-layer-eye" aria-label={`${hidden ? 'Show' : 'Hide'} ${row.name}`} title={hidden ? 'Show' : 'Hide'}
                     onClick={() => updatePlacementOf(row, { visible: hidden })}>{hidden ? '◌' : '●'}</button>
+                  {(row.kind === 'photo' || row.kind === 'video') && <button type="button" className="lpv-layer-swap" aria-label={`Replace ${row.name}`} title="Replace, keep its place"
+                    onClick={() => replaceRow(row)}><Icon name="replace" size={16} /></button>}
+                  {row.kind === 'artwork' && <button type="button" className="lpv-layer-swap" aria-label="Replace your picture" title="Replace your picture"
+                    onClick={() => artInputRef.current?.click()}><Icon name="replace" size={16} /></button>}
                   {row.kind !== 'artwork' && <button type="button" className="lpv-layer-del" aria-label={`Remove ${row.name}`} onClick={() => removeRow(row)}>×</button>}
                 </li>;
               })}
@@ -257,9 +320,10 @@ export function VfxDirectorPanel({
                 onChange={(e) => onChangeSettings({ unmuteVideo: e.target.checked })} /><span>Play video sound</span></label>
             </>}
             {layerCount > 1 && <button type="button" className="lpv-btn-wide subtle" onClick={() => { onClearLayers(); setSelectedKey(''); }}>Remove all layers</button>}
+            {next('look', 'Look')}
           </section>
 
-          <section className="lpv-sec" ref={lookStepRef} tabIndex={-1} aria-label="Look">
+          <section role="tabpanel" id={`${bodyId}-panel-look`} aria-labelledby={`${bodyId}-tab-look`} className="lpv-sec" ref={lookStepRef} tabIndex={-1} aria-label="Look" hidden={step !== 'look'}>
             <h4><span className="lpv-step-no">3</span> Look</h4>
             <label className="lpv-check"><input type="checkbox" checked={settings.smokeEnabled}
               onChange={(event) => onChangeSettings({ smokeEnabled: event.target.checked })} /><span>Show smoke</span></label>
@@ -274,16 +338,46 @@ export function VfxDirectorPanel({
               onChange={(v) => onChangeSettings({ timelineSpeed: v })} />
             <label className="lpv-check"><input type="checkbox" checked={settings.autoReturn}
               onChange={(e) => onChangeSettings({ autoReturn: e.target.checked })} /><span>Loop forever</span></label>
-            <label className="lpv-check"><input type="checkbox" checked={settings.dimRoomDuringVideo}
-              onChange={(e) => onChangeSettings({ dimRoomDuringVideo: e.target.checked })} /><span>Dim the room while layers play</span></label>
-            <div className="lpv-field-label">Room wall</div>
-            <div className="lpv-chip-row">
-              {([['plaster', 'Light'], ['concrete', 'Concrete'], ['dark-museum', 'Dark']] as Array<[WallStyle, string]>).map(([id, label]) => (
-                <button key={id} type="button" className={`lpv-chip ${settings.wallStyle === id ? 'active' : ''}`} aria-pressed={settings.wallStyle === id}
-                  onClick={() => onChangeSettings({ wallStyle: id })}>{label}</button>
-              ))}
-            </div>
+            {isPicture && <>
+              <label className="lpv-check"><input type="checkbox" checked={settings.dimRoomDuringVideo}
+                onChange={(e) => onChangeSettings({ dimRoomDuringVideo: e.target.checked })} /><span>Dim the room while layers play</span></label>
+              <div className="lpv-field-label">Room wall</div>
+              <div className="lpv-chip-row">
+                {([['plaster', 'Light'], ['concrete', 'Concrete'], ['dark-museum', 'Dark']] as Array<[WallStyle, string]>).map(([id, label]) => (
+                  <button key={id} type="button" className={`lpv-chip ${settings.wallStyle === id ? 'active' : ''}`} aria-pressed={settings.wallStyle === id}
+                    onClick={() => onChangeSettings({ wallStyle: id })}>{label}</button>
+                ))}
+              </div>
+            </>}
 
+            {isPicture && <details className="lpv-fold" ref={openWhen(!!settings.wallMessage)}>
+              <summary id="wall-message-heading">Write on the wall</summary>
+              <label className="lpv-field-label" htmlFor="wall-message">Your message</label>
+              <textarea id="wall-message" className="lpv-message-input" rows={3} placeholder="Leave a little memory…" maxLength={WALL_MESSAGE_LIMIT}
+                value={settings.wallMessage} onChange={(e) => onChangeSettings({ wallMessage: e.target.value })} />
+              <small>Handwriting on the room wall · {settings.wallMessage.length}/{WALL_MESSAGE_LIMIT}.</small>
+              <div className="lpv-chip-row" aria-label="Message placement">
+                {(['left', 'right'] as const).map((side) => (
+                  <button key={side} type="button" className={`lpv-chip ${settings.messageSide === side ? 'active' : ''}`} aria-pressed={settings.messageSide === side}
+                    onClick={() => onChangeSettings({ messageSide: side })}>{side === 'left' ? 'Left of picture' : 'Right of picture'}</button>
+                ))}
+              </div>
+              <div className="lpv-chip-row" aria-label="Message ink">
+                {(['auto', 'red', 'blue'] as const).map((ink) => (
+                  <button key={ink} type="button" className={`lpv-chip ${settings.messageInk === ink ? 'active' : ''}`} aria-pressed={settings.messageInk === ink}
+                    onClick={() => onChangeSettings({ messageInk: ink })}>{ink === 'auto' ? 'Auto ink' : ink === 'red' ? 'Red ink' : 'Blue ink'}</button>
+                ))}
+              </div>
+              <label className="lpv-field-label" htmlFor="wall-message-size">Writing size</label>
+              <input id="wall-message-size" type="range" min="0.65" max="1.4" step="0.05"
+                value={settings.messageSize} onChange={(e) => onChangeSettings({ messageSize: Number(e.target.value) })} />
+              <div className="lpv-btn-row">
+                <button type="button" className="lpv-btn-sm" disabled={!settings.wallMessage.trim()}
+                  onClick={() => { onViewMessage(); setOpen(false); }}>View message</button>
+                <button type="button" className="lpv-btn-sm" disabled={!settings.wallMessage}
+                  onClick={() => onChangeSettings({ wallMessage: '' })}>Clear message</button>
+              </div>
+            </details>}
             <details className="lpv-advanced">
               <summary>More settings</summary>
               <div className="lpv-advanced-group">
@@ -332,38 +426,11 @@ export function VfxDirectorPanel({
                   onChange={(e) => onChangeSettings({ cinematicCamera: e.target.checked })} /><span>Automatic orbit</span></label>
               </div>
             </details>
+            {next('save', 'Save')}
           </section>
 
-          <div className="lpv-save-step" ref={saveStepRef} tabIndex={-1} role="group" aria-label="Save and projects">{children}</div>
+          <div role="tabpanel" id={`${bodyId}-panel-save`} aria-labelledby={`${bodyId}-tab-save`} className="lpv-save-step" ref={saveStepRef} tabIndex={-1} aria-label="Save and projects" hidden={step !== 'save'}>{children}</div>
 
-          <section className="lpv-sec" aria-labelledby="wall-message-heading">
-            <h4 id="wall-message-heading">Optional · Write on the wall</h4>
-            <label className="lpv-field-label" htmlFor="wall-message">Your message</label>
-            <textarea id="wall-message" className="lpv-message-input" rows={3} placeholder="Leave a little memory…" maxLength={WALL_MESSAGE_LIMIT}
-              value={settings.wallMessage} onChange={(e) => onChangeSettings({ wallMessage: e.target.value })} />
-            <small>Handwriting on the room wall · {settings.wallMessage.length}/{WALL_MESSAGE_LIMIT}.</small>
-            <div className="lpv-chip-row" aria-label="Message placement">
-              {(['left', 'right'] as const).map((side) => (
-                <button key={side} type="button" className={`lpv-chip ${settings.messageSide === side ? 'active' : ''}`} aria-pressed={settings.messageSide === side}
-                  onClick={() => onChangeSettings({ messageSide: side })}>{side === 'left' ? 'Left of picture' : 'Right of picture'}</button>
-              ))}
-            </div>
-            <div className="lpv-chip-row" aria-label="Message ink">
-              {(['auto', 'red', 'blue'] as const).map((ink) => (
-                <button key={ink} type="button" className={`lpv-chip ${settings.messageInk === ink ? 'active' : ''}`} aria-pressed={settings.messageInk === ink}
-                  onClick={() => onChangeSettings({ messageInk: ink })}>{ink === 'auto' ? 'Auto ink' : ink === 'red' ? 'Red ink' : 'Blue ink'}</button>
-              ))}
-            </div>
-            <label className="lpv-field-label" htmlFor="wall-message-size">Writing size</label>
-            <input id="wall-message-size" type="range" min="0.65" max="1.4" step="0.05"
-              value={settings.messageSize} onChange={(e) => onChangeSettings({ messageSize: Number(e.target.value) })} />
-            <div className="lpv-btn-row">
-              <button type="button" className="lpv-btn-sm" disabled={!settings.wallMessage.trim()}
-                onClick={() => { onViewMessage(); setOpen(false); }}>View message</button>
-              <button type="button" className="lpv-btn-sm" disabled={!settings.wallMessage}
-                onClick={() => onChangeSettings({ wallMessage: '' })}>Clear message</button>
-            </div>
-          </section>
           </fieldset>
         </div>
       )}

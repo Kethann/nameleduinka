@@ -4,6 +4,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { preview } from 'vite';
 import { findChrome } from './chrome.mjs';
+import { reveal, revealClick } from './reveal.mjs';
 
 const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 5202 } });
 let browser;
@@ -27,8 +28,8 @@ try {
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   await page.setViewport({ width: 390, height: 844 });
   await page.goto(server.resolvedUrls.local[0] + '#/editor/gallery', { waitUntil: 'networkidle0' });
-  const click = async (text) => { const button = await page.waitForSelector(`button::-p-text(${text})`); await button.click(); };
-  const selectLayer = (key) => page.click(`[data-layer-key="${key}"]`);
+  const click = (text) => revealClick(page, `button::-p-text(${text})`);
+  const selectLayer = (key) => revealClick(page, `[data-layer-key="${key}"]`);
   const selectedLayer = () => page.$eval('[data-layer-key][aria-pressed="true"]', (el) => el.dataset.layerKey);
   const input = async (label, file) => (await page.$(`input[aria-label="${label}"]`)).uploadFile(path.resolve(file));
   const saved = () => page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('Finalized on this device'), { timeout: 180000 });
@@ -36,7 +37,7 @@ try {
     const db = await new Promise((resolve, reject) => { const req = indexedDB.open('ar-poster', 1); req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });
     try { return await new Promise((resolve, reject) => {
       const req = db.transaction('drafts').objectStore('drafts').getAll();
-      req.onsuccess = () => resolve(req.result.map((draft) => ({ id: draft.id, poster: draft.poster, files: Object.keys(draft.files), target: draft.target?.length })));
+      req.onsuccess = () => resolve(req.result.map((draft) => ({ id: draft.id, poster: draft.poster, files: Object.keys(draft.files), sizes: Object.values(draft.files).map((file) => file?.size), target: draft.target?.length })));
       req.onerror = () => reject(req.error);
     }); } finally { db.close(); }
   });
@@ -120,7 +121,7 @@ try {
   await click('Edit target frame');
   assert.equal(await selectedLayer(), 'artwork');
   await selectLayer('video:0');
-  await page.click('input[aria-label="Reveal main video inside target frame"]');
+  await revealClick(page, 'input[aria-label="Reveal main video inside target frame"]');
   const typeValue = async (label, text, key = 'Enter') => {
     const field = await page.$(`input[aria-label="${label} value"]`);
     await field.click({ clickCount: 3 });
@@ -137,7 +138,7 @@ try {
   assert.equal(await page.$eval('input[aria-label="Layer left / right"]', (el) => el.value), '0');
   await setSlider('Layer left / right', 0.4);
   await setSlider('Layer rotation', 15);
-  await page.click('input[aria-label="Reveal main video inside target frame"]');
+  await revealClick(page, 'input[aria-label="Reveal main video inside target frame"]');
   await selectLayer('photo:0');
   await setSlider('Layer up / down', 0.25);
   await setSlider('Layer size', 0.8);
@@ -162,7 +163,7 @@ try {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
   // Text layer and drag order (keyboard on the drag handle moves one place).
-  await page.click('.lpv-add-row button:nth-child(3)');
+  await revealClick(page, '.lpv-add-row button:nth-child(3)');
   await page.type('[aria-label="New text layer"]', 'Every story starts here');
   await click('Add text layer');
   await page.waitForFunction(() => document.querySelector('[data-layer-key="text:0"]'));
@@ -213,8 +214,17 @@ try {
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
     .find((el) => el.querySelector('span')?.textContent === 'Layer rotation').querySelector('input').value), '0');
   await setSlider('Layer left / right', 0.6);
-  await page.click('button[aria-label="Remove picture.jpg"]');
+  await revealClick(page, 'button[aria-label="Remove picture.jpg"]');
   await page.waitForFunction(() => document.querySelectorAll('[data-layer-key]').length === 4);
+  await selectLayer('photo:0');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
+    .find((el) => el.querySelector('span')?.textContent === 'Layer left / right').querySelector('input').value), '0.6');
+  // Swap the picture file of a finalized layer: it keeps its place, order and settings.
+  const orderBefore = await page.$$eval('[data-order-key]', (rows) => rows.map((row) => row.dataset.orderKey));
+  const [chooser] = await Promise.all([page.waitForFileChooser(), revealClick(page, 'button[aria-label="Replace poster.png"]')]);
+  await chooser.accept([path.resolve('public/demo/photo/picture.jpg')]);
+  await page.waitForFunction(() => document.querySelector('[data-layer-key="photo:0"] b')?.textContent === 'picture.jpg');
+  assert.deepEqual(await page.$$eval('[data-order-key]', (rows) => rows.map((row) => row.dataset.orderKey)), orderBefore);
   await selectLayer('photo:0');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
     .find((el) => el.querySelector('span')?.textContent === 'Layer left / right').querySelector('input').value), '0.6');
@@ -226,6 +236,7 @@ try {
   assert.equal((await readDrafts()).length, 1, 'Corrections must update the saved experience, not duplicate it');
   assert.equal((await readDrafts())[0].poster.gallery.settings.wallMessage, 'A corrected memory');
   assert.equal((await readDrafts())[0].poster.gallery.settings.photoPlacements[0].x, 0.6);
+  assert((await readDrafts())[0].sizes.includes(fs.statSync('public/demo/photo/picture.jpg').size), 'The replaced picture is what gets saved');
   console.log('PASS: individual artwork/video/photo transforms and smoke settings save/reopen; reset and layer removal preserve the remaining placements');
   await page.click('[aria-label="Pause timeline"]');
   await page.$eval('[aria-label="Timeline scrubber"]', (el) => {

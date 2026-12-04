@@ -11,12 +11,12 @@ export function useGalleryView(controller: RefObject<GalleryVfxController | null
   const [mode, setMode] = useState<GalleryViewMode>('hand');
   const [busy, setBusy] = useState(false);
   const [activeCamera, setActiveCamera] = useState(false);
-  const [notice, setNotice] = useState('Hand mode · simulated room. Drag to look around.');
+  const [notice, setNotice] = useState('Hand view · drag to look around.');
   const choose = useCallback(async (next: GalleryViewMode) => {
     const token = ++generation.current;
     if (next === 'hand') {
       setBusy(false); setMode('hand'); controller.current?.setViewMode('hand');
-      setNotice(stream.current ? 'Hand mode · simulated room. Camera stays on for quick return.' : 'Hand mode · simulated room. Drag to look around.');
+      setNotice('Hand view · drag to look around.');
       return;
     }
     // iOS only grants motion sensors from inside a tap: ask before the first await. Android needs no prompt.
@@ -44,17 +44,17 @@ export function useGalleryView(controller: RefObject<GalleryVfxController | null
           if (stream.current !== feed) return;
           stream.current = null; setActiveCamera(false); setMode('hand');
           controller.current?.setViewMode('hand');
-          setNotice('Camera disconnected. Hand mode is available.');
+          setNotice('Camera stopped. Hand view still works.');
         }, { once: true });
       }
       if (token !== generation.current) return;
       controller.current?.setViewMode('camera'); setMode('camera');
-      setNotice('Live camera · turn your phone to look around; the picture stays in place. Drag works too.');
+      setNotice('Camera view · move your phone around the picture.');
     } catch (error) {
       if (token !== generation.current) return;
       if (opening && stream.current === opening) { stopStream(opening); stream.current = null; setActiveCamera(false); }
       controller.current?.setViewMode('hand'); setMode('hand');
-      setNotice(`${describeCameraError(error)} Hand mode is available.`);
+      setNotice(`${describeCameraError(error)} Hand view still works.`);
     } finally { if (token === generation.current) setBusy(false); }
   }, [controller]);
   const stop = useCallback(() => {
@@ -62,7 +62,7 @@ export function useGalleryView(controller: RefObject<GalleryVfxController | null
     if (stream.current) stopStream(stream.current);
     stream.current = null; setActiveCamera(false); setBusy(false); setMode('hand');
     controller.current?.setViewMode('hand');
-    setNotice('Hand mode · simulated room. Drag to look around.');
+    setNotice('Hand view · drag to look around.');
   }, [controller]);
   useEffect(() => () => {
     ++generation.current; if (stream.current) stopStream(stream.current);

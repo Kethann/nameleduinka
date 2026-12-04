@@ -66,14 +66,14 @@ export function LiquidPaintVfx({ creator = false }: { creator?: boolean }) {
         <WelcomeArtwork />
       </div>
       <h1>Your picture,<br /><span>brought to life.</span></h1>
-      <p>Discover the experience waiting<br className="lpv-start-break" /> inside your picture.</p>
+      <p>Scan a picture and watch<br className="lpv-start-break" /> it come alive.</p>
       <div className="lpv-start-actions">
         <button type="button" onClick={() => setEntry({})}><StartIcon /><span>Scan image</span><span className="lpv-start-arrow" aria-hidden="true">↗</span></button>
         <label className="lpv-start-upload" title="Upload image"><StartIcon upload /><input type="file" accept="image/*" aria-label="Upload image" onChange={(event) => {
           const file = event.target.files?.[0]; if (file) setEntry({ file });
         }} /></label>
       </div>
-      <small>No app to install. Just a picture to begin.</small>
+      <small>No app needed.</small>
     </div>
   </main>;
 }
@@ -300,6 +300,47 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     });
   }, []);
 
+  // Replace one layer's file in place: its position, size, order and visibility stay as they were.
+  const handleReplacePhoto = useCallback(async (id: string, file: File) => {
+    if (!file.type.startsWith('image/')) { showToast('Choose a picture file.'); return; }
+    try {
+      const fresh = await fileToPhotoFrame(file);
+      clearHistory();
+      setHasChanges(true);
+      setPhotoFrames((prev) => {
+        const old = prev.find((p) => p.id === id);
+        if (!old) { URL.revokeObjectURL(fresh.url); return prev; }
+        URL.revokeObjectURL(old.url);
+        const next = prev.map((p) => (p.id === id ? fresh : p));
+        photoFramesRef.current = next;
+        controllerRef.current?.setPhotoFrames(next);
+        return next;
+      });
+      showToast('Picture replaced');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not load that picture');
+    }
+  }, [showToast]);
+
+  const handleReplaceVideo = useCallback(async (id: string, file: File) => {
+    if (!file.type.startsWith('video/')) { showToast('Choose a video file.'); return; }
+    const old = videoClipsRef.current.find((v) => v.id === id);
+    if (!old) return;
+    const fresh: VideoClip = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: file.name, url: URL.createObjectURL(file), duration: 12 };
+    const next = videoClipsRef.current.map((v) => (v.id === id ? fresh : v));
+    clearHistory();
+    videoClipsRef.current = next;
+    setVideoClips(next);
+    setHasChanges(true);
+    try {
+      await controllerRef.current?.setVideoClips(next);
+      URL.revokeObjectURL(old.url);
+      showToast('Video replaced');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Could not load that video');
+    }
+  }, [showToast]);
+
   const handleClearPhotos = useCallback(() => {
     removePlacement('photoPlacements');
     setHasChanges(true);
@@ -474,8 +515,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     >
       <video ref={view.videoRef} className="lpv-live-camera" hidden={view.mode !== 'camera'} muted playsInline aria-label="Live surroundings" />
       <div ref={hostRef} className="lpv-canvas-host" style={!opened || (creator && !hasTarget) ? { visibility: 'hidden' } : undefined} />
-      {creator && !hasTarget && <div className="lpv-empty-stage"><span>ARX / CREATOR</span><h1>Start with your picture</h1><p>Upload the picture people will scan. Then add any mix of videos, pictures and text that fly out of it.</p><p>Camera shows your real surroundings. Hand shows a 3D gallery room.</p></div>}
-      {!scanning && opened && <GalleryModeSwitch mode={view.mode} busy={view.busy} notice={settings.display === 'object' ? view.notice.replace('simulated room', 'just the object, no room') : view.notice}
+      {creator && !hasTarget && <div className="lpv-empty-stage"><h1>Start with your picture</h1><p>Upload the picture people will scan, then add videos, photos or text.</p></div>}
+      {!scanning && opened && <GalleryModeSwitch mode={view.mode} busy={view.busy} notice={settings.display === 'object' ? view.notice.replace('Hand view', 'Hand view · no room') : view.notice}
         onChange={(mode) => { setPreviewRevision((p) => p + 1); void view.choose(mode); }} />}
 
       {draggingFile && (
@@ -531,15 +572,14 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         onRemoveVideo={handleRemoveVideo}
         onAddPhotos={handleAddPhotos}
         onRemovePhoto={handleRemovePhoto}
+        onReplacePhoto={(id, file) => { void handleReplacePhoto(id, file); }}
+        onReplaceVideo={(id, file) => { void handleReplaceVideo(id, file); }}
         onAddText={handleAddText}
         onRemoveText={handleRemoveText}
         onClearLayers={handleClearLayers}
       >
         <section className="lpv-sec lpv-finalize" aria-label="Finalize experience">
           <h4><span className="lpv-step-no">4</span> Save</h4>
-          <button type="button" className="lpv-btn-wide" disabled={saving} onClick={() => {
-            if ((!hasTarget && !videoClips.length && !photoFrames.length && !textLayers.length) || window.confirm('Start a new project? Unfinalized changes will be lost. Saved projects stay in this browser.')) onNew?.();
-          }}>New project</button>
           <label>Title<input aria-label="Experience title" value={title} maxLength={120} disabled={saving}
             onChange={(event) => {
               recordEdit('title'); editState.current = { ...editState.current, title: event.target.value };
@@ -556,19 +596,23 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
             {saving ? 'Preparing…' : 'Finalize experience'}
           </button>
           <small role="status">{hasChanges ? 'Unfinalized changes. ' : ''}{saveMessage}</small>
-          {scanPicture && <a className="lpv-editor-link" href={scanPicture} target="_blank" rel="noreferrer">Open finalized scan picture</a>}
-          {!!savedDrafts.length && <label>Saved projects<select aria-label="Reopen saved gallery" value={projectSelection} disabled={saving}
-            onChange={(event) => { setProjectSelection(event.target.value); void loadSaved(event.target.value); }}>
-            <option value="">Choose an experience</option>
-            {savedDrafts.map((draft) => <option key={draft.id} value={draft.id}>{draft.poster.title}</option>)}
-          </select></label>}
-          <button type="button" className="lpv-btn-wide lpv-delete-project" disabled={saving || !projectSelection} onClick={() => { void removeProject(); }}>Delete project</button>
-          <small>{projectSelection ? 'Deletes the selected saved project from this browser only. Confirmation required; deletion cannot be undone.' : 'Choose a saved project above to delete it. Finalize a new project to save it first.'}</small>
-          <CloudPublishing draft={!hasChanges ? savedDrafts.find((d) => d.id === savedId) : undefined} disabled={saving} onBusy={setSaving} />
-          <details><summary>Offline backup</summary><button type="button" className="lpv-btn-wide" disabled={saving || !savedDrafts.length} onClick={() => { void exportProjects(); }}>Download content pack</button></details>
+          {scanPicture && <a className="lpv-editor-link" href={scanPicture} target="_blank" rel="noreferrer">Open scan picture</a>}
           <button type="button" className="lpv-btn-wide" disabled={saving} onClick={openScanner}>Test saved picture</button>
-          <small>Finalize saves in this browser. Publish online shares it across devices. Camera uses live surroundings; Hand uses the simulated room.</small>
-          <small>Undo restores settings and text, not media changes or deleted projects.</small>
+          <CloudPublishing draft={!hasChanges ? savedDrafts.find((d) => d.id === savedId) : undefined} disabled={saving} onBusy={setSaving} />
+          <details className="lpv-fold lpv-my-projects">
+            <summary>My projects{savedDrafts.length ? ` · ${savedDrafts.length}` : ''}</summary>
+            {!!savedDrafts.length && <label>Saved projects<select aria-label="Reopen saved gallery" value={projectSelection} disabled={saving}
+              onChange={(event) => { setProjectSelection(event.target.value); void loadSaved(event.target.value); }}>
+              <option value="">Choose an experience</option>
+              {savedDrafts.map((draft) => <option key={draft.id} value={draft.id}>{draft.poster.title}</option>)}
+            </select></label>}
+            <button type="button" className="lpv-btn-wide lpv-delete-project" disabled={saving || !projectSelection} onClick={() => { void removeProject(); }}>Delete project</button>
+            <small>{projectSelection ? 'Deletes the selected saved project from this browser only. Confirmation required; deletion cannot be undone.' : 'Choose a saved project above to delete it. Finalize a new project to save it first.'}</small>
+            <button type="button" className="lpv-btn-wide" disabled={saving} onClick={() => {
+              if ((!hasTarget && !videoClips.length && !photoFrames.length && !textLayers.length) || window.confirm('Start a new project? Unfinalized changes will be lost. Saved projects stay in this browser.')) onNew?.();
+            }}>New project</button>
+            <button type="button" className="lpv-btn-wide" disabled={saving || !savedDrafts.length} onClick={() => { void exportProjects(); }}>Download content pack</button>
+          </details>
         </section>
       </VfxDirectorPanel>}
     </div>

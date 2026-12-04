@@ -4,6 +4,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { preview } from 'vite';
 import { findChrome } from './chrome.mjs';
+import { revealClick } from './reveal.mjs';
 
 const server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 5201 } });
 let browser;
@@ -18,7 +19,7 @@ try {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`${m.text()} ${m.location().url ?? ''}`); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
-  const click = async (text) => { const b = await page.waitForSelector(`button::-p-text(${text})`); await b.click(); };
+  const click = (text) => revealClick(page, `button::-p-text(${text})`);
   const disabled = () => page.$eval('button::-p-text(Experience it)', (b) => b.disabled);
   const status = async (text, timeout = 90000) => page.waitForFunction((s) => document.querySelector('.lpv-scan-status')?.textContent.includes(s), { timeout }, text);
   assert.equal(await page.$('.lpv-director'), null);

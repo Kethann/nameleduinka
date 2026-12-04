@@ -1,4 +1,5 @@
 import type { VfxHudState } from '../types';
+import { Icon } from './Icon';
 
 interface TimelineHudProps {
   creator: boolean;
@@ -54,7 +55,7 @@ export function TimelineHud({
 
         {isSettled ? (
           <button type="button" className="lpv-btn-action" onClick={onExtractPaint}>
-            ✦ Extract Paint
+            <Icon name="sparkle" size={16} /> Extract Paint
           </button>
         ) : (
           <button

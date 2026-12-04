@@ -34,7 +34,7 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
     setProjects((items) => [...items.filter((p) => p.id !== published.id), published]);
     setSelected(published.id);
     void refreshStorage();
-    setMessage('Published online. Open the public website on another phone and scan or upload the target picture. No redeploy needed.');
+    setMessage('Published online. Scan it from any phone.');
   });
   const remove = () => run(async () => {
     const project = projects.find((p) => p.id === selected);
@@ -46,7 +46,7 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
   });
   return <details className="lpv-cloud-publishing" open>
     <summary>Publish online</summary>
-    <small>Cloudflare Access · kethanartzz@gmail.com only. Published media is public.</small>
+    <small>Only kethanartzz@gmail.com can publish. Anyone can view.</small>
     <a className="lpv-editor-link" href={`${CLOUD_API}/session`} target="_blank" rel="noreferrer">Sign in to Cloudflare Access</a>
     <button type="button" className="lpv-btn-wide" disabled={disabled || busy} onClick={() => { void run(async () => {
       const items = await listCloudProjects(); setProjects(items); setReady(true); setMessage('Online library refreshed.'); void refreshStorage();
@@ -56,7 +56,7 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
     </button>
     <small role="status">{message}</small>
     {storage && <StorageMeter storage={storage} />}
-    <small>Finalize changes first. Up to 10 projects, 24 MB per media file and 48 MB per project. Your R2 free allowance is shared with your other buckets; usage above it can cost money.</small>
+    <small>Up to 10 projects · 48 MB each.</small>
     {!!projects.length && <>
       <label>Online projects<select aria-label="Online projects" value={selected} disabled={disabled || busy} onChange={(e) => setSelected(e.target.value)}>
         <option value="">Choose a published project</option>

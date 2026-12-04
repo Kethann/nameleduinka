@@ -26,6 +26,9 @@ try {
   const jump = async (label) => {
     await page.$eval('.lpv-director-body', (el) => { el.scrollTop = 0; });
     await page.click(`.lpv-step-nav button::-p-text(${label})`);
+    // Each step is a tab: only its own section is on screen, and it receives focus.
+    await page.waitForFunction((label) => document.querySelector('.lpv-step-nav [aria-selected="true"]')?.textContent.trim() === label
+      && document.activeElement?.closest('.lpv-director-body'), {}, label);
     assert(await page.evaluate(() => {
       const active = document.activeElement.getBoundingClientRect();
       const body = document.querySelector('.lpv-director-body').getBoundingClientRect();
@@ -57,7 +60,8 @@ try {
         if (!el.getClientRects().length) continue;
         if (el.scrollWidth > el.clientWidth + 2) issues.push(`clipped text: ${el.textContent?.slice(0, 60)}`);
       }
-      const sections = [...document.querySelectorAll('.lpv-director-body .lpv-sec')];
+      const sections = [...document.querySelectorAll('.lpv-director-body .lpv-sec')].filter((el) => el.getClientRects().length);
+      if (sections.length !== 1 && !document.querySelector('.lpv-save-step:not([hidden])')) issues.push(`one step at a time expected, saw ${sections.length}`);
       const positions = sections.map((el) => el.getBoundingClientRect().top);
       if (positions.some((top, index) => index && top < positions[index - 1])) issues.push('visual order differs from keyboard order');
       return issues;
@@ -74,6 +78,7 @@ try {
     if (size.width === 320 || size.width === 568 || size.width === 1440) await page.screenshot({ path: `.e2e/creator-layout-${size.width}.png` });
   }
   assert(await page.$$eval('.lpv-advanced', (items) => items.every((el) => !el.open)), 'Secondary tuning starts collapsed');
+  await jump('Look');
   await page.$eval('.lpv-advanced summary', (el) => el.click());
   assert(await page.$eval('input[aria-label="Floating media size"]', (el) => el.getClientRects().length > 0));
   await page.$eval('.lpv-advanced summary', (el) => el.click());

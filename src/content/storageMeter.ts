@@ -8,7 +8,7 @@ export function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
-export const STORAGE_COLORS = ['#f0a04b', '#e2634f', '#5cc0b5', '#8f7bf0', '#e8c95a', '#6aa6f0', '#d77fb8', '#9bd06a', '#c98d5a', '#7fd1e6'];
+export const STORAGE_COLORS = ['#a35cff', '#e66bff', '#6fd6ff', '#7cf2c4', '#ffb86b', '#ff7aa8', '#8f9bff', '#d6a6ff', '#5ee0e0', '#f5d76e'];
 export interface StorageSegment { key: string; label: string; bytes: number; color: string; percent: number }
 
 /**
@@ -22,8 +22,8 @@ export function storageSegments(s: CloudStorage): StorageSegment[] {
     .sort((a, b) => b.bytes - a.bytes)
     .map((p, i) => ({ key: p.id, label: p.title, bytes: p.bytes, color: STORAGE_COLORS[i % STORAGE_COLORS.length]! }));
   const previous = s.projects.reduce((a, p) => a + p.previousBytes, 0);
-  if (previous > 0) raw.push({ key: 'previous', label: 'Previous versions (kept briefly for safety)', bytes: previous, color: '#8a8178' });
-  if (s.other > 0) raw.push({ key: 'other', label: 'Unfinished uploads (cleared automatically)', bytes: s.other, color: '#5d5650' });
+  if (previous > 0) raw.push({ key: 'previous', label: 'Previous versions (kept briefly for safety)', bytes: previous, color: '#8a7fa8' });
+  if (s.other > 0) raw.push({ key: 'other', label: 'Unfinished uploads (cleared automatically)', bytes: s.other, color: '#5d5478' });
   const shown = raw.filter((r) => r.bytes > 0);
   const percents = shown.map((r) => Math.max(1, (r.bytes / capacity) * 100));
   const total = percents.reduce((a, b) => a + b, 0);
