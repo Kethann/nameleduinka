@@ -82,6 +82,7 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 - **Text:** new Handwritten and Neon styles, using fonts already on the device. A new "Appears" option: Written in (line by line with a bright pen tip), Typed, or Fades in (`text.reveal`, default write; old text gets it too).
 - **Closer layers:** "Bring all layers closer" now goes to 2.5 (right up to the viewer), and each layer's depth goes to +4. In Camera view the safety gap to the phone shrinks with it. Hand view lets you step closer (minDistance 0.8).
 - Checks: `npm run check` passes (224 tests and every e2e). A before/after of the Camera-view screenshot shows less haze and no dark blobs.
+- **Released:** 9d5c04b pushed (Kethan only); `arx` Worker version 8f430843-503c-446d-b573-7352fb246064; the deployment smoke test passed (library, routes and asset hashes, live scan and match, no console errors).
 
 **Pause/Play fixed, look around while paused, sharper pictures, scan meter, drawn icons, steadier lock (2026-12-04):**
 - **Pause/Play:** a tap on the shrunk (idle) controls was dropped, because they grew under the finger mid-tap. `useIdle` now wakes the controls only after the tap (pointerup + 320 ms); a press only keeps them awake. Probed in a phone-emulated browser: every tap now toggles.
