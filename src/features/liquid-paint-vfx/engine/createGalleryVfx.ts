@@ -23,6 +23,7 @@ import {
 import { MediaDepthQueue } from './mediaQueue';
 import { deviceQuaternion, screenAngle } from '../../../room/orientation';
 import { WallMessage } from './wallMessage';
+import { cameraFromPoster, liveFeedFov } from './posterPose';
 import {
   createCanvasShaderMaterial,
   createSmokeShaderMaterial,
@@ -200,6 +201,10 @@ function createLinenTexture(): THREE.CanvasTexture {
 
 export interface GalleryVfxController {
   setViewMode: (mode: GalleryViewMode) => void;
+  /** Camera view: the live <video> shown behind the scene, used to match its field of view. */
+  setLiveFeed: (video: HTMLVideoElement | null) => void;
+  /** Camera view: the scanned picture's pose from the image tracker (null when it leaves the view). */
+  setPosterPose: (world: number[] | null, dims: [number, number] | null, proj5?: number) => void;
   exportArtwork: () => Promise<Blob>;
   getMediaMode: () => VfxHudState['mediaMode'];
   warmUp: () => Promise<void>;
@@ -276,9 +281,12 @@ export function createGalleryVfx(
   controls.minPolarAngle = Math.PI * 0.22;
 
   let userDragging = false;
+  /** Camera view lost the picture with no gyroscope: hold the last real pose until the user drags. */
+  let heldPose = false;
   let messageFocused = false;
   const onControlsStart = () => {
     userDragging = true;
+    heldPose = false;
     messageFocused = false;
   };
   controls.addEventListener('start', onControlsStart);
@@ -766,7 +774,7 @@ export function createGalleryVfx(
     return { index: 4, label: 'SCANNED IMAGE REVEALED' };
   };
 
-  // Tracking from the device sensors (3 degrees of freedom, with a parallax glide; no walking around).
+  // Gyroscope fallback when the scanned picture is out of view (rotation only).
   let sensorQ: THREE.Quaternion | null = null;
   let sensorRef: THREE.Quaternion | null = null;
   let sensorBase: THREE.Quaternion | null = null;
@@ -774,14 +782,25 @@ export function createGalleryVfx(
   const sensorDelta = new THREE.Quaternion();
   const sensorInverse = new THREE.Quaternion();
   const sensorTarget = new THREE.Quaternion();
-  // Turning the phone also glides the view partly around the object, so near layers slide past
-  // far ones: real parallax depth from a rotation-only sensor.
-  const PARALLAX_ORBIT = 0.35;
-  const sensorAnchor = new THREE.Vector3();
-  const sensorBasePos = new THREE.Vector3();
-  const sensorOrbitQ = new THREE.Quaternion();
-  const sensorPos = new THREE.Vector3();
-  const IDENTITY_Q = new THREE.Quaternion();
+  // Poster tracking: while the real picture is in view, the 3D camera copies the real camera,
+  // so the canvas sits on the picture and the layers keep true depth around it.
+  let liveFeed: HTMLVideoElement | null = null;
+  let posterWorld: number[] | null = null;
+  let posterDims: [number, number] | null = null;
+  let posterProj5: number | undefined;
+  let posterAt = 0;
+  let poseLock = 0; // 0 -> 1 while the first lock glides in
+  const posePos = new THREE.Vector3();
+  const poseQuat = new THREE.Quaternion();
+  const canvasCenterWorld = new THREE.Vector3();
+  let liveFov = 0;
+  const updateFov = () => {
+    let fov = viewFov(camera.aspect);
+    if (viewMode === 'camera' && liveFeed) {
+      fov = liveFeedFov(container.clientWidth, container.clientHeight, liveFeed.videoWidth, liveFeed.videoHeight, posterProj5) ?? fov;
+    }
+    if (Math.abs(fov - liveFov) > 0.01) { liveFov = fov; camera.fov = fov; camera.updateProjectionMatrix(); }
+  };
   const onOrientation = (e: DeviceOrientationEvent) => {
     if (e.alpha === null || e.beta === null || e.gamma === null) return;
     sensorQ = deviceQuaternion(e.alpha, e.beta, e.gamma, screenAngle(), sensorQ ?? new THREE.Quaternion());
@@ -813,7 +832,7 @@ export function createGalleryVfx(
     const w = container.clientWidth || window.innerWidth;
     const h = Math.max(1, container.clientHeight || window.innerHeight);
     camera.aspect = w / h;
-    camera.fov = viewFov(camera.aspect);
+    liveFov = 0; updateFov();
     camera.updateProjectionMatrix();
     if (messageFocused) focusWallMessage();
     renderer.setPixelRatio(pixelRatio());
@@ -934,7 +953,7 @@ export function createGalleryVfx(
     );
     smokeMat.uniforms.uTime!.value = elapsed;
     // Room smoke steps back while layers fly, so the media stays the subject, and borrows their colour.
-    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (1 - queueVis * (settings.targetVideo ? 0.88 : 0.7));
+    smokeMat.uniforms.uSmokeDensity!.value = settings.smokeDensity * (1 - queueVis * (settings.targetVideo ? 0.88 : 0.7)) * (viewMode === 'camera' ? 0.4 : 1);
     const heroTint = mediaQueue.getHeroTint();
     smokeMat.uniforms.uMediaTint!.value.copy(heroTint.color);
     smokeMat.uniforms.uMediaTintAmount!.value = heroTint.strength * 0.85;
@@ -970,6 +989,8 @@ export function createGalleryVfx(
     splatterMat.uniforms.uRoomDim!.value = roomDimFactor;
 
     // Update Marvel-Intro Video/Photo Depth Queue
+    // In Camera view layers start at least 1 unit in front of the real phone, never in the lens.
+    mediaQueue.setNearLimit(viewMode === 'camera' ? camera.position.z - artworkGroup.position.z - 1.0 : Infinity);
     mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing);
 
     // Camera presets & Cinematic Auto-Camera
@@ -989,34 +1010,63 @@ export function createGalleryVfx(
       controls.target.lerp(new THREE.Vector3(0, 0.25, 0.55), Math.min(1, dt * 1.5));
     }
 
-    // Camera mode: the phone's motion sensors turn the view, so the frame holds its place in the room.
-    const sensing = viewMode === 'camera' && !!sensorQ && now - lastSensorAt < 1000 && !camTargetPos;
-    if (sensing && sensorQ) {
+    // Camera mode, best first:
+    // 1. the real picture is in view: copy the real camera pose from the image tracker;
+    // 2. it left the view: the phone's gyroscope turns the view from that exact pose;
+    // 3. neither: touch drag.
+    updateFov();
+    let tracked = false;
+    if (viewMode === 'camera' && posterWorld && posterDims && now - posterAt < 300) {
+      canvasCenterWorld.copy(artworkGroup.position);
+      if (cameraFromPoster(posterWorld, posterDims, canvasCenterWorld, CANVAS_W * artworkGroup.scale.x, posePos, poseQuat)) {
+        tracked = true;
+        heldPose = true;
+        poseLock = Math.min(1, poseLock + dt / 0.45);
+        // Glide in on the first lock, then follow tightly (the tracker already smooths jitter).
+        const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(6, 30, poseLock));
+        camera.position.lerp(posePos, follow);
+        camera.quaternion.slerp(poseQuat, follow);
+        controls.enabled = false;
+        container.dataset.motionTracking = 'picture';
+        if (sensorQ) {
+          // Ready to hand over to the gyroscope from this pose if the picture leaves the view.
+          sensorRef = (sensorRef ?? new THREE.Quaternion()).copy(sensorQ);
+          sensorBase = (sensorBase ?? new THREE.Quaternion()).copy(poseQuat);
+        }
+      }
+    }
+    if (!tracked) poseLock = 0;
+    const sensing = !tracked && viewMode === 'camera' && !!sensorQ && now - lastSensorAt < 1000 && !camTargetPos;
+    if (tracked) {
+      // The tracker drives the camera.
+    } else if (sensing && sensorQ) {
       if (!sensorRef) {
         sensorRef = sensorQ.clone();
         sensorBase = camera.quaternion.clone();
-        sensorBasePos.copy(camera.position);
-        sensorAnchor.copy(controls.target);
         controls.enabled = false;
-        container.dataset.motionTracking = 'true';
       }
+      container.dataset.motionTracking = 'gyro';
+      // Pure rotation: the content stays put in the world while the phone turns.
       sensorDelta.copy(sensorQ).multiply(sensorInverse.copy(sensorRef).invert());
       sensorTarget.copy(sensorDelta).multiply(sensorBase!);
-      camera.quaternion.slerp(sensorTarget, Math.min(1, dt * 14));
-      sensorOrbitQ.copy(IDENTITY_Q).slerp(sensorDelta, PARALLAX_ORBIT);
-      sensorPos.copy(sensorBasePos).sub(sensorAnchor).applyQuaternion(sensorOrbitQ).add(sensorAnchor);
-      camera.position.lerp(sensorPos, Math.min(1, dt * 14));
+      camera.quaternion.slerp(sensorTarget, 1 - Math.exp(-dt * 30));
+    } else if (viewMode === 'camera' && heldPose) {
+      // Hold still where the picture was last seen; dragging takes over without a jump.
+      if (!controls.enabled) stopSensing();
+      container.dataset.motionTracking = 'held';
     } else {
-      if (sensorRef) stopSensing();
+      if (sensorRef || controls.enabled === false) stopSensing();
       controls.update();
     }
-    clampCameraInsideRoom();
+    if (viewMode === 'hand') clampCameraInsideRoom();
     renderer.render(scene, camera);
 
     hudTimer += dt;
     if (hudTimer >= 0.1) {
       hudTimer = 0;
       container.dataset.pictureHide = pictureHide.toFixed(2);
+      container.dataset.cameraPos = camera.position.toArray().map((v) => v.toFixed(2)).join(',');
+      container.dataset.cameraFov = camera.fov.toFixed(1);
       const phase = getPhaseInfo(progress);
       onHudUpdate({
         progress,
@@ -1058,12 +1108,20 @@ export function createGalleryVfx(
 
   return {
     getMediaMode: () => mediaQueue.getMode(),
+    setLiveFeed(video) { liveFeed = video; liveFov = 0; },
+    setPosterPose(world, dims, proj5) {
+      if (proj5 !== undefined && proj5 !== posterProj5) { posterProj5 = proj5; liveFov = 0; }
+      if (!world || !dims) { posterWorld = null; return; }
+      posterWorld = world; posterDims = dims; posterAt = performance.now();
+    },
     setViewMode(mode) {
       viewMode = mode;
       const hand = mode === 'hand';
       applyRoomVisibility();
       container.dataset.viewMode = mode;
       if (sensorRef) stopSensing();
+      posterWorld = null; poseLock = 0; heldPose = false;
+      liveFov = 0; updateFov();
       // Start the live overlay front-on; touch drag remains available in both modes.
       if (!hand) {
         camTargetPos = null; camTargetLook = null;
@@ -1127,7 +1185,7 @@ export function createGalleryVfx(
         holding = false;
         playing = true;
       }
-      if (next.cameraPreset) {
+      if (next.cameraPreset && viewMode === 'hand') {
         messageFocused = false;
         controls.maxDistance = 7.4;
         const p = CAMERA_PRESETS[next.cameraPreset];
@@ -1226,6 +1284,8 @@ export function createGalleryVfx(
 
     setCameraPreset(preset: CameraPreset) {
       settings.cameraPreset = preset;
+      // Camera view follows the real world; presets only frame the Hand view.
+      if (viewMode !== 'hand') return;
       const p = CAMERA_PRESETS[preset];
       camTargetPos = new THREE.Vector3(...p.pos);
       camTargetLook = new THREE.Vector3(...p.target);

@@ -1,3 +1,4 @@
+import { timeoutSignal } from '../lib/signals';
 import { draftProblems, draftsToManifest, getDraft, listDrafts, saveDraft, type Draft } from './drafts';
 import { prepareGalleryExperience } from './prepareGalleryExperience';
 import type { GallerySettings, GalleryText, GalleryViewMode } from './gallerySettings';
@@ -64,7 +65,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   if (problems.length) throw new Error(problems.join(' '));
   const pack = draftsToManifest([draft])!;
   try {
-    const ready = await prepareGalleryExperience(pack.manifest.posters[0]!, AbortSignal.timeout(90000));
+    const ready = await prepareGalleryExperience(pack.manifest.posters[0]!, timeoutSignal(90000));
     ready.release();
   } finally { pack.release(); }
   await saveDraft(draft);

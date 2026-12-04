@@ -224,6 +224,8 @@ export function createSmokeShaderMaterial(): THREE.ShaderMaterial {
         float depthScale = mix(1.15, 2.85, frontFactor);
         float size = aScale * depthScale * breath * uSmokeSize * mix(0.30, 1.0, spread);
         vec3 finalPos = center + (camRight * rp.x + camUp * rp.y) * size;
+        // Never fog the lens: smoke right at the camera fades out (the real phone can be close to the picture).
+        vAlpha *= smoothstep(0.35 + size * 0.5, 1.4 + size, distance(center, cameraPosition));
 
         gl_Position = projectionMatrix * viewMatrix * vec4(finalPos, 1.0);
       }

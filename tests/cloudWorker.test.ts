@@ -41,6 +41,17 @@ class MemoryBucket implements Bucket {
   }
   async delete(keys: string[]) { for (const key of keys) this.files.delete(key); }
 }
+/** A bucket that can also list its files with sizes, like R2. */
+class ListingBucket extends MemoryBucket {
+  async list(options: { prefix: string; limit: number; cursor?: string }) {
+    const all = [...this.files.entries()].filter(([key]) => key.startsWith(options.prefix));
+    const start = Number(options.cursor ?? 0);
+    const page = all.slice(start, start + options.limit);
+    const next = start + page.length;
+    return { objects: page.map(([key, v]) => ({ key, uploaded: new Date(), size: v.bytes.length })),
+      truncated: next < all.length, cursor: next < all.length ? String(next) : undefined };
+  }
+}
 let env: Env;
 let bucket: MemoryBucket;
 const origin = 'https://arx.example';
@@ -170,5 +181,40 @@ describe('private R2 publishing', () => {
   });
   it('serves the static app without involving authentication', async () => {
     expect(await (await handle(new Request(origin), env)).text()).toBe('app');
+  });
+});
+
+describe('cloud storage meter', () => {
+  const storage = () => handle(new Request(`${origin}/creator/api/storage`), env);
+  it('measures each project, its kept previous version and leftovers from the stored files', async () => {
+    bucket = new ListingBucket(); env = { ...env, ARX_MEDIA: bucket };
+    const first = await (await handle(upload(), env)).json();
+    let value = await (await storage()).json();
+    expect(value.measured).toBe(true);
+    expect(value.projectLimit).toBe(10);
+    expect(value.capacity).toBe(10 * 50 * 1024 * 1024);
+    expect(value.projects).toHaveLength(1);
+    const files = [...bucket.files.entries()].filter(([k]) => k.startsWith('projects/')).reduce((a, [, v]) => a + v.bytes.length, 0);
+    expect(value.projects[0].bytes).toBe(files);
+    expect(value.used).toBe(files);
+    expect(value.other).toBe(0);
+    await handle(upload(first.revision), env);
+    value = await (await storage()).json();
+    expect(value.projects[0].previousBytes).toBe(files);
+    expect(value.used).toBe(value.projects[0].bytes + value.projects[0].previousBytes);
+    await bucket.put('projects/my-project/orphan/x.mp4', 'leftover');
+    value = await (await storage()).json();
+    expect(value.other).toBe(8);
+  });
+  it('pages through large listings', async () => {
+    const listing = new ListingBucket(); env = { ...env, ARX_MEDIA: listing };
+    for (let i = 0; i < 2500; i++) listing.files.set(`projects/x/r/${i}.png`, { bytes: new Uint8Array(2), etag: '1' });
+    expect((await (await storage()).json()).used).toBe(5000);
+  });
+  it('is private to the signed-in creator and degrades without listing', async () => {
+    expect((await storage()).status).toBe(200);
+    expect((await (await storage()).json()).measured).toBe(false);
+    vi.mocked(creatorIdentity).mockResolvedValue(null);
+    expect((await storage()).status).toBe(401);
   });
 });

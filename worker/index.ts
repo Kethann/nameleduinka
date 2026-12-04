@@ -1,6 +1,6 @@
 import { decode } from '@msgpack/msgpack';
 import { parsePoster, resolveManifest, type Poster } from '../src/content/schema';
-import { cloudMediaType, cloudPath, MAX_CLOUD_FILE, MAX_CLOUD_PROJECT, MAX_CLOUD_TARGET, posterPaths } from '../src/content/cloudContract';
+import { CLOUD_CAPACITY, cloudMediaType, cloudPath, MAX_CLOUD_FILE, MAX_CLOUD_PROJECT, MAX_CLOUD_PROJECTS, MAX_CLOUD_TARGET, posterPaths, type CloudStorage } from '../src/content/cloudContract';
 import { accessConfigured, creatorIdentity, type AccessConfig } from './access';
 
 // Narrow structural binding types keep the browser and Worker type environments separate.
@@ -10,7 +10,7 @@ export interface StoredObject {
   json<T>(): Promise<T>; arrayBuffer(): Promise<ArrayBuffer>;
 }
 export interface Bucket {
-  list?(options: { prefix: string; limit: number }): Promise<{ objects: { key: string; uploaded: Date }[] }>;
+  list?(options: { prefix: string; limit: number; cursor?: string }): Promise<{ objects: { key: string; uploaded: Date; size?: number }[]; truncated?: boolean; cursor?: string }>;
   get(key: string, options?: { range?: Headers }): Promise<StoredObject | null>;
   put(key: string, value: ArrayBuffer | string | Uint8Array, options?: { onlyIf?: { etagMatches?: string; etagDoesNotMatch?: string }; httpMetadata?: { contentType: string } }): Promise<{ etag: string } | null>;
   delete(keys: string[]): Promise<void>;
@@ -20,7 +20,7 @@ interface Revision { revision: string; keys: string[] }
 interface Project extends Revision { id: string; title: string; updatedAt: number; poster: Poster; previous?: Revision }
 interface Catalog { projects: Project[] }
 const INDEX = 'catalog.json';
-const MAX_PROJECTS = 10;
+const MAX_PROJECTS = MAX_CLOUD_PROJECTS;
 class Problem extends Error { constructor(message: string, readonly status = 400) { super(message); } }
 const reply = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 async function catalog(env: Env): Promise<{ data: Catalog; etag?: string }> {
@@ -43,6 +43,28 @@ async function cleanAbandoned(env: Env): Promise<void> {
   const live = new Set(current.flatMap((p) => [...p.keys, ...(p.previous?.keys ?? [])]));
   const abandoned = old.filter((o) => !live.has(o.key)).map((o) => o.key);
   if (abandoned.length) await env.ARX_MEDIA.delete(abandoned);
+}
+
+/** Measure the stored files: each project's live revision, its kept previous revision, and leftovers. */
+async function storage(env: Env): Promise<CloudStorage> {
+  const projects = (await catalog(env)).data.projects;
+  const base = { capacity: CLOUD_CAPACITY, projectLimit: MAX_PROJECTS };
+  if (!env.ARX_MEDIA.list) {
+    return { ...base, used: 0, other: 0, measured: false, projects: projects.map((p) => ({ id: p.id, title: p.title, bytes: 0, previousBytes: 0 })) };
+  }
+  const sizes = new Map<string, number>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const listed = await env.ARX_MEDIA.list({ prefix: 'projects/', limit: 1000, cursor });
+    for (const o of listed.objects) sizes.set(o.key, o.size ?? 0);
+    if (!listed.truncated || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  const sum = (keys: string[] = []) => keys.reduce((total, key) => total + (sizes.get(key) ?? 0), 0);
+  const items = projects.map((p) => ({ id: p.id, title: p.title, bytes: sum(p.keys), previousBytes: sum(p.previous?.keys) }));
+  const used = [...sizes.values()].reduce((a, b) => a + b, 0);
+  const assigned = items.reduce((a, p) => a + p.bytes + p.previousBytes, 0);
+  return { ...base, used, other: Math.max(0, used - assigned), measured: true, projects: items };
 }
 
 /** Conditional index writes make a complete revision visible in one atomic operation. */
@@ -193,6 +215,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (path === '/creator/api/session' && request.method === 'GET') return reply({ email });
     if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) return reply({ error: 'Cross-site request refused.' }, 403);
     if (path === '/creator/api/projects' && request.method === 'GET') return reply({ projects: (await catalog(env)).data.projects.map(summary) });
+    if (path === '/creator/api/storage' && request.method === 'GET') return reply(await storage(env));
     const match = /^\/creator\/api\/projects\/([a-z0-9][a-z0-9-]{0,63})$/.exec(path);
     if (!match) return reply({ error: 'Not found.' }, 404);
     const id = match[1]!;

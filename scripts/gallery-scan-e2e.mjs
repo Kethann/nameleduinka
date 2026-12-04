@@ -196,6 +196,18 @@ try {
   assert.equal(await page.$('[data-testid="matched-gift-intro"]'), null, 'Gift intro must not leak into a new scan');
   await click('Close');
   console.log('PASS: camera and uploaded gift matches show message/sender before Open gift; Home resets the intro');
+  // After a camera match the experience keeps tracking the real picture, so it stays fixed on it.
+  await page.goto(server.resolvedUrls.local[0], { waitUntil: 'networkidle0' });
+  await click('Scan image'); await status('Use the camera'); await click('Use camera');
+  await status('Ready to experience', 120000);
+  await click('Experience it');
+  await page.waitForSelector('.lpv-scan-backdrop', { hidden: true, timeout: 60000 });
+  await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.viewMode === 'camera', { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.motionTracking === 'picture', { timeout: 60000 });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await page.screenshot({ path: '.e2e/gallery-tracking-locked.png' });
+  await click('Home'); await page.waitForSelector('.lpv-start');
+  console.log('PASS: Camera view locks onto the real picture after the scan and follows it');
   // Fake-camera Chrome flags can override browser permission settings. Reject the
   // real API deterministically for this final denial-path check instead.
   await page.evaluate(() => {

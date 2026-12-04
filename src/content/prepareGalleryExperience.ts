@@ -6,6 +6,8 @@ export interface PreparedGalleryExperience {
   clips: { id: string; name: string; url: string; duration: number }[];
   photos: { id: string; name: string; url: string; image: HTMLImageElement }[];
   texts: GalleryText[];
+  /** Set by the scanner: the compiled scan targets and this picture's index, for live tracking in Camera view. */
+  tracking?: { targets: ArrayBuffer; index: number };
 }
 
 /**

@@ -102,6 +102,7 @@ export class MediaDepthQueue {
   private frameScale = 1;
   private frameSpread = 1;
   private frameDepth = 1;
+  private nearLimit = Infinity;
   private palette: PaletteSwatch[];
   private videoPlacements: MediaPlacement[] = [];
   private photoPlacements: MediaPlacement[] = [];
@@ -187,6 +188,8 @@ export class MediaDepthQueue {
   setFrameScale(scale: number): void { this.frameScale = scale; }
   setFrameSpread(spread: number): void { this.frameSpread = spread; }
   setFrameDepth(depth: number): void { this.frameDepth = depth; }
+  /** Nearest z a layer may start from: in Camera view the real phone can be close to the picture. */
+  setNearLimit(z: number): void { this.nearLimit = z; }
   setUnmuteVideo(unmute: boolean): void { this.unmuteVideo = unmute; this.updateVideoAudio(); }
   setPlaying(playing: boolean): void { this.playing = playing; this.syncPlayback(); }
   setSuspended(suspended: boolean): void { this.suspended = suspended; this.syncPlayback(); }
@@ -497,7 +500,7 @@ export class MediaDepthQueue {
       const p = slot.progress;
       const depthT = 1 - Math.pow(1 - p, 1.6);
       // A compact cluster: layers overlap at different real depths, so orbiting shows true parallax.
-      const zFront = THREE.MathUtils.lerp(1.4, 2.9, this.frameDepth);
+      const zFront = Math.max(Z_BACK + 0.45, Math.min(THREE.MathUtils.lerp(1.4, 2.9, this.frameDepth), this.nearLimit));
       const lane = slot.segmentId * 2.39996 + 0.6; // golden-angle lanes never stack two layers
       const radius = (0.22 + 0.78 * (1 - depthT)) * this.frameSpread;
       const x = THREE.MathUtils.clamp(Math.cos(lane) * radius * 1.2 + Math.sin(elapsed * 0.27 + i * 1.9) * 0.07, -3.2, 3.2);

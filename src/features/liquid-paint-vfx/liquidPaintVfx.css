@@ -7,7 +7,7 @@
 .lpv-empty-stage h1 { font-size: clamp(26px, 4vw, 48px); line-height: 1.12; }
 .lpv-empty-stage p { line-height: 1.6; }
 .lpv-creator-workspace .lpv-director {
-  left: 14px; right: auto; width: 340px; top: 14px; max-height: calc(100dvh - 28px);
+  left: 14px; right: auto; width: 340px; top: 14px; max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px);
 }
 .lpv-creator-workspace .lpv-hud-tl { display: none; }
 .lpv-creator-workspace .lpv-canvas-host,
@@ -22,9 +22,9 @@
   .lpv-creator-workspace .lpv-empty-stage p { display: none; }
 }
 @media (max-width: 760px) {
-  .lpv-creator-workspace .lpv-director { width: calc(100% - 28px); max-height: 42dvh; }
+  .lpv-creator-workspace .lpv-director { width: calc(100% - 28px); max-height: 42vh; max-height: 42dvh; }
   .lpv-creator-workspace .lpv-canvas-host,
-  .lpv-creator-workspace .lpv-live-camera { left: 0; top: 44dvh; width: 100%; height: 56dvh; }
+  .lpv-creator-workspace .lpv-live-camera { left: 0; top: 44vh; top: 44dvh; width: 100%; height: 56vh; height: 56dvh; }
   .lpv-creator-workspace .lpv-mode-switch,
   .lpv-creator-workspace .lpv-playback-bar { left: 50%; max-width: calc(100% - 28px); }
   .lpv-creator-workspace .lpv-empty-stage { inset: 45% 24px 22%; }
@@ -38,7 +38,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  height: 100dvh;
+  height: 100vh; height: 100dvh;
   overflow: hidden;
   background: #121016;
   color: #f4f1ea;
@@ -545,17 +545,21 @@
 }
 
 .lpv-btn-action.pulsing {
-  animation: lpvPulse 1.5s ease-in-out infinite;
+  position: relative;
+}
+.lpv-btn-action.pulsing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px rgba(235, 176, 94, 0.55);
+  pointer-events: none;
+  animation: lpvPulse 1.5s ease-out infinite;
 }
 
 @keyframes lpvPulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(235, 176, 94, 0.55);
-  }
-  50% {
-    box-shadow: 0 0 0 8px rgba(235, 176, 94, 0);
-  }
+  0% { opacity: 0.9; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.12, 1.35); }
 }
 
 .lpv-scrubber-wrap {
@@ -642,7 +646,7 @@
     box-sizing: border-box;
     top: 94px;
     width: calc(100% - 28px);
-    max-height: calc(100dvh - 300px);
+    max-height: calc(100vh - 300px); max-height: calc(100dvh - 300px);
   }
 }
 
@@ -659,7 +663,7 @@
 
 .lpv-scan-card {
   box-sizing: border-box;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
   overflow-y: auto;
   width: min(520px, 100%);
   border-radius: 16px;
@@ -847,7 +851,7 @@
   .lpv-creator-workspace .lpv-empty-stage p { display: none; }
 }
 @media (min-width: 560px) and (max-width: 760px) and (max-height: 500px) {
-  .lpv-creator-workspace .lpv-director { width: 240px; max-height: calc(100dvh - 28px); }
+  .lpv-creator-workspace .lpv-director { width: 240px; max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); }
   .lpv-creator-workspace .lpv-canvas-host,
   .lpv-creator-workspace .lpv-live-camera { top: 0; left: 268px; width: calc(100% - 268px); height: 100%; }
   .lpv-creator-workspace .lpv-mode-switch,
@@ -873,7 +877,7 @@
   .lpv-hud-tl { width: 42%; left: max(14px, env(safe-area-inset-left)); padding: 9px 10px; }
   .lpv-hud-tl .lpv-layers, .lpv-hud-tl .lpv-palette-block, .lpv-hud-tl .lpv-phase-badge { display: none; }
   .lpv-hud-header { margin: 0; min-height: 44px; }
-  .lpv-director { top: 14px; right: max(14px, env(safe-area-inset-right)); width: 45%; max-height: calc(100dvh - 200px); }
+  .lpv-director { top: 14px; right: max(14px, env(safe-area-inset-right)); width: 45%; max-height: calc(100vh - 200px); max-height: calc(100dvh - 200px); }
 }
 
 /* QR-style cyan corner brackets, minimalist status pill, and inner particle distortion */
@@ -988,3 +992,127 @@
   .lpv-layer-controls-head .lpv-btn-sm { min-height: 44px; }
   .lpv-colour input { width: 44px; height: 44px; }
 }
+
+/* Experience it / Open gift: a living neon glow with smoke drifting through it once ready.
+   Only opacity and transform animate (GPU-composited), so it stays smooth on any phone. */
+.lpv-experience-btn {
+  position: relative;
+  isolation: isolate;
+  min-height: 46px;
+  padding: 10px 26px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 196, 120, 0.35);
+  background: linear-gradient(180deg, #3b2516, #1c110a);
+  color: rgba(255, 233, 204, 0.55);
+  font-size: 0.92rem;
+  letter-spacing: 0.02em;
+  transition: color 0.5s ease, border-color 0.5s ease, transform 0.15s ease;
+}
+.lpv-experience-btn::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: 0 0 12px 2px rgba(255, 158, 64, 0.75), 0 0 34px 8px rgba(255, 120, 40, 0.32), inset 0 0 10px rgba(255, 170, 80, 0.45);
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.lpv-xp-smoke {
+  position: absolute;
+  inset: -16px -22px;
+  z-index: -2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+.lpv-xp-smoke i {
+  position: absolute;
+  bottom: 8px;
+  width: 46%;
+  height: 62%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 150, 60, 0.55), rgba(255, 110, 40, 0.18) 55%, rgba(255, 110, 40, 0));
+  filter: blur(5px);
+  will-change: transform, opacity;
+}
+.lpv-xp-smoke i:nth-child(1) { left: 2%; }
+.lpv-xp-smoke i:nth-child(2) { right: 2%; height: 54%; }
+.lpv-xp-smoke i:nth-child(3) { left: 30%; bottom: 2px; width: 40%; height: 40%; }
+.lpv-xp-smoke i:nth-child(4) {
+  /* drifting embers */
+  inset: 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  filter: none;
+  background:
+    radial-gradient(circle, rgba(255, 214, 150, 0.95) 0 1.2px, transparent 1.6px) 12% 70% / 40px 30px no-repeat,
+    radial-gradient(circle, rgba(255, 190, 110, 0.9) 0 1px, transparent 1.4px) 84% 28% / 36px 30px no-repeat,
+    radial-gradient(circle, rgba(255, 214, 150, 0.8) 0 1px, transparent 1.4px) 62% 86% / 30px 24px no-repeat,
+    radial-gradient(circle, rgba(255, 170, 90, 0.85) 0 1.3px, transparent 1.7px) 30% 18% / 34px 26px no-repeat;
+}
+.lpv-experience-btn.is-ready {
+  color: #fff1de;
+  border-color: rgba(255, 186, 104, 0.95);
+}
+.lpv-experience-btn.is-ready::before { opacity: 1; animation: lpvXpBreathe 2.6s ease-in-out infinite; }
+.lpv-experience-btn.is-ready .lpv-xp-smoke { opacity: 1; }
+.lpv-experience-btn.is-ready .lpv-xp-smoke i:nth-child(1) { animation: lpvXpDriftA 4.8s ease-in-out infinite; }
+.lpv-experience-btn.is-ready .lpv-xp-smoke i:nth-child(2) { animation: lpvXpDriftB 5.6s ease-in-out infinite; }
+.lpv-experience-btn.is-ready .lpv-xp-smoke i:nth-child(3) { animation: lpvXpDriftA 6.4s ease-in-out -2s infinite reverse; }
+.lpv-experience-btn.is-ready .lpv-xp-smoke i:nth-child(4) { animation: lpvXpEmbers 3.8s linear infinite; }
+.lpv-experience-btn.is-ready:active { transform: scale(0.97); }
+.lpv-experience-btn:focus-visible { outline: 2px solid #ffd59a; outline-offset: 4px; }
+
+@keyframes lpvXpBreathe {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.035); }
+}
+@keyframes lpvXpDriftA {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.75; }
+  50% { transform: translate3d(14px, -6px, 0) scale(1.15); opacity: 1; }
+}
+@keyframes lpvXpDriftB {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1.05); opacity: 0.9; }
+  50% { transform: translate3d(-16px, -4px, 0) scale(0.9); opacity: 0.65; }
+}
+@keyframes lpvXpEmbers {
+  0% { transform: translate3d(0, 6px, 0); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translate3d(4px, -14px, 0); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lpv-experience-btn.is-ready::before,
+  .lpv-experience-btn.is-ready .lpv-xp-smoke i { animation: none !important; }
+}
+
+/* Cloud storage meter */
+.lpv-storage {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.lpv-storage-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.72rem; color: rgba(246, 239, 228, 0.7); text-transform: uppercase; letter-spacing: 0.06em; }
+.lpv-storage-total { margin: 0; font-size: 0.82rem; color: rgba(246, 239, 228, 0.78); }
+.lpv-storage-total strong { font-size: 1.15rem; color: #f6efe4; margin-right: 2px; }
+.lpv-storage-bar {
+  display: flex;
+  gap: 2px;
+  height: 14px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.lpv-storage-bar span { height: 100%; border-radius: 4px; min-width: 3px; transition: width 0.5s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+.lpv-storage-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.lpv-storage-legend li { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 8px; font-size: 0.74rem; color: rgba(246, 239, 228, 0.85); min-width: 0; }
+.lpv-storage-legend li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lpv-storage-legend li b { font-weight: 600; color: rgba(246, 239, 228, 0.7); font-variant-numeric: tabular-nums; }
+.lpv-storage-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.lpv-storage-legend li.free i { background: rgba(255, 255, 255, 0.14); }
+.lpv-storage-warn { color: #ffb37a; }

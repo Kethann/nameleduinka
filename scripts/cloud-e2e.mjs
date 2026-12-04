@@ -45,6 +45,11 @@ const env = { ACCESS_TEAM_DOMAIN: 'browser-test.cloudflareaccess.com', ACCESS_AU
       return { etag };
     },
     async delete(keys) { for (const key of keys) objects.delete(key); },
+    // Like R2: list keys with their sizes (one page is enough for this test).
+    async list({ prefix }) {
+      return { objects: [...objects.entries()].filter(([key]) => key.startsWith(prefix))
+        .map(([key, obj]) => ({ key, size: obj.bytes.length, uploaded: new Date() })), truncated: false };
+    },
   },
   ASSETS: { fetch: (request) => realFetch(new URL(new URL(request.url).pathname + new URL(request.url).search, assets.resolvedUrls.local[0])) },
 };
@@ -91,6 +96,11 @@ try {
   let library = await (await realFetch(base + '/api/library')).json();
   assert.equal(library.projects.length, 1); const project = library.projects[0];
   fs.mkdirSync('.e2e', { recursive: true });
+  // The storage meter measures the real stored files and shows the project.
+  await creator.waitForFunction(() => /1 of 10 projects/.test(document.querySelector('.lpv-storage')?.textContent ?? ''), { timeout: 30000 });
+  assert(await creator.$eval('.lpv-storage', (el) => !/^0 MB/.test(el.querySelector('.lpv-storage-total strong').textContent) && el.querySelectorAll('.lpv-storage-bar span').length === 1));
+  await creator.$eval('.lpv-storage', (el) => el.scrollIntoView({ block: 'center' }));
+  await creator.screenshot({ path: '.e2e/cloud-storage-phone.png' });
   await creator.screenshot({ path: '.e2e/cloud-published-phone.png' });
   console.log('PASS: creator finalizes real media and publishes with a cryptographically verified Access identity');
 

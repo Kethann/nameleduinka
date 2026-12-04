@@ -1,3 +1,5 @@
+import { timeoutSignal } from '../../lib/signals';
+import { usePosterTracking } from './usePosterTracking';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PreparedGalleryExperience } from '../../content/prepareGalleryExperience';
 import { prepareGalleryExperience } from '../../content/prepareGalleryExperience';
@@ -91,6 +93,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const textLayersRef = useRef<TextLayer[]>([]);
   const experienceRef = useRef<PreparedGalleryExperience | null>(null);
   const view = useGalleryView(controllerRef);
+  const [tracking, setTracking] = useState<{ targets: ArrayBuffer; index: number } | null>(null);
+  usePosterTracking(controllerRef, view.videoRef, view.mode, view.activeCamera, tracking);
 
   const initialSettings: VfxSettings = creator
     ? { ...DEFAULT_VFX_SETTINGS, targetVideo: true, cinematicCamera: false, cameraPreset: 'front-canvas', smokeDensity: 0.55, smokeSize: 0.8, smokeBlend: 0.6 }
@@ -368,6 +372,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     for (const photo of photoFramesRef.current) URL.revokeObjectURL(photo.url);
     videoClipsRef.current = ready.clips; photoFramesRef.current = ready.photos;
     experienceRef.current?.release(); experienceRef.current = ready;
+    setTracking(ready.tracking ?? null);
     setVideoClips(ready.clips); setPhotoFrames(ready.photos);
     textLayersRef.current = texts; setTextLayers(texts);
     setTitle(ready.poster.title);
@@ -419,7 +424,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       if (!draft.poster.gallery) throw new Error('This is an older studio project. Create a new gallery project with its original image and video, or delete it below.');
       pack = draftsToManifest([draft]);
       if (!pack) throw new Error('This experience has missing media. Open Creator to fix it.');
-      ready = await prepareGalleryExperience(pack.manifest.posters[0]!, AbortSignal.timeout(90000));
+      ready = await prepareGalleryExperience(pack.manifest.posters[0]!, timeoutSignal(90000));
       await handleExperience(ready); ready = null;
       targetSource.current = { blob: draft.files[draft.poster.image]!, aspect: draft.poster.aspect };
       setSaveMessage('Loaded finalized experience. Edit and finalize again to update it.');

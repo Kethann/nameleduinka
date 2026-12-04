@@ -1,3 +1,4 @@
+import { anySignal, timeoutSignal } from '../../../lib/signals';
 import { useEffect, useRef, useState } from 'react';
 import { ImageTracker } from '../../../ar/ImageTracker';
 import { matchPicture } from '../../../ar/matchPicture';
@@ -16,7 +17,7 @@ import {
 import type { LoadedContent } from '../../../content/loader';
 import { loadScanLibrary } from '../../../content/scanLibrary';
 import { prepareGalleryExperience, type PreparedGalleryExperience } from '../../../content/prepareGalleryExperience';
-import { describeCameraError, openBackCamera, stopStream } from '../../../lib/device';
+import { describeCameraError, openBackCamera, requestMotionPermission, stopStream } from '../../../lib/device';
 import { InnerParticleField } from './InnerParticleField';
 
 type Stage = 'loading' | 'idle' | 'scanning' | 'matching' | 'preparing' | 'ready' | 'opening' | 'error';
@@ -190,7 +191,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
     setMessage('Match found. Downloading and checking the picture and video…');
     const result = await prepareGalleryExperience(
       poster,
-      AbortSignal.any([op.signal, AbortSignal.timeout(90000)]),
+      anySignal([op.signal, timeoutSignal(90000)]),
     );
     try {
       await onPrepareScene();
@@ -202,6 +203,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
       result.release();
       return;
     }
+    if (library.current) result.tracking = { targets: library.current.targets, index };
     prepared.current = result;
     setPreview(result.image);
     setStage('ready');
@@ -290,7 +292,7 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
         file,
         library.current.targets,
         library.current.manifest.posters.length,
-        AbortSignal.any([op.signal, AbortSignal.timeout(60000)]),
+        anySignal([op.signal, timeoutSignal(60000)]),
       );
       if (!current(op)) return;
       if (index === null && refEmbeddings.current.length > 0) {
@@ -486,12 +488,15 @@ export function CameraScanOverlay({ allowUpload, initialFile, onPrepareScene, on
         </p>
         <button
           type="button"
-          className="lpv-btn-action"
+          className={`lpv-btn-action lpv-experience-btn${stage === 'ready' ? ' is-ready' : ''}`}
           disabled={stage !== 'ready'}
           onClick={() => {
+            // iPhones grant motion sensors only inside a tap: ask now, before the experience opens the camera.
+            void requestMotionPermission();
             void enter();
           }}
         >
+          <span className="lpv-xp-smoke" aria-hidden="true"><i /><i /><i /><i /></span>
           {stage === 'opening' ? 'Opening…' : giftIntro ? 'Open gift' : 'Experience it'}
         </button>
         <small>Only pictures with a saved experience can open. Your upload is used for matching, not editing.</small>
