@@ -77,6 +77,7 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 - **Ink clouds:** Cut-out (transparent PNG) layers get watercolour ink blots behind the subject, in the colours of its own edges (not on low tier).
 - **Film overlay text:** A third text style `cinema`: a semi-transparent serif with a wide soft glow, like film-title overlays.
 - **Steadier step focus:** The creator retries focusing a step for about a second on slow devices (a flaky creator-layout e2e).
+- **Released:** commit 6bad582 pushed (Kethan only); `arx` Worker version 69e67b2a-fc6c-48a4-831f-3821c0f04af5; deployment smoke passed.
 - **Future: VR.** The owner plans VR later; keep scene logic renderer-agnostic (three.js scene/camera, no DOM-only effects for core visuals) so WebXR can be added.
 
 **No limits, gap-filling echoes, brush-stroke reveal, soft glitch, scan glow and a calmer creator (2026-12-04):**
