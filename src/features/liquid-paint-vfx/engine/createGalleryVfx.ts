@@ -283,7 +283,7 @@ export function createGalleryVfx(
   const wallPreset = WALL_PRESETS[settings.wallStyle];
   let viewMode: GalleryViewMode = 'hand';
   let objectShown = false;
-  let pictureHide = 0;
+  let pictureHide = 1; // the final picture starts hidden: it is the ending
   const background = new THREE.Color(wallPreset.bg);
   const roomFog = new THREE.Fog(wallPreset.bg, 7.0, 16.5);
   scene.background = background;
@@ -641,6 +641,30 @@ export function createGalleryVfx(
   artCanvas.height = ART_HEIGHT;
   drawProceduralArtwork(artCanvas, settings.artworkPreset);
   let analyzed: AnalyzedArtwork = analyzeArtworkCanvas(artCanvas);
+  // The picture people see is drawn again at high resolution: the 512×640 canvas above is only for
+  // analysis (palette, layers) and looked soft as the final picture on sharp screens.
+  const displayCanvas = document.createElement('canvas');
+  const maxTextureSide = renderer.capabilities.maxTextureSize || 4096;
+  const showArtwork = (img: HTMLImageElement | null) => {
+    const tex = analyzed.artTexture;
+    let next: HTMLCanvasElement = artCanvas;
+    if (img) {
+      // Up to 3× (1536×1920) on capable devices, 1.5× on low tier; never larger than the photo itself.
+      const natural = Math.max(img.naturalWidth / ART_WIDTH, img.naturalHeight / ART_HEIGHT);
+      const k = Math.max(1, Math.min(LOW_TIER ? 1.5 : 3, natural, maxTextureSide / ART_HEIGHT));
+      drawImageCoverFit(displayCanvas, img, settings.targetVideo, Math.round(ART_WIDTH * k), Math.round(ART_HEIGHT * k));
+      next = displayCanvas;
+    }
+    // A new size needs a fresh GPU texture; same size just re-uploads.
+    const old = tex.image as HTMLCanvasElement | undefined;
+    if (old !== next || (old && (old.width !== next.width || old.height !== next.height))) tex.dispose();
+    tex.image = next;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = Math.min(LOW_TIER ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
+    tex.needsUpdate = true;
+  };
 
   const canvasShaderMat = createCanvasShaderMaterial(linenTex, analyzed.artTexture, analyzed.layerTexture);
   const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(CANVAS_W, CANVAS_H), canvasShaderMat);
@@ -1072,7 +1096,9 @@ export function createGalleryVfx(
     if (document.hidden) { lastTime = now; return; }
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
-    elapsed += dt;
+    // The animation clock stops on Pause: smoke, echoes, particles and shaders all hold still,
+    // while the camera can still be turned to look around the frozen moment.
+    if (playing) elapsed += dt;
 
     // Retune at most every two seconds to avoid reallocating the drawing buffer
     // during a temporary hitch. Slow phones step down quickly; fast ones regain
@@ -1080,7 +1106,8 @@ export function createGalleryVfx(
     if (dt > 1 / 42) slowFrames++;
     else if (dt < 1 / 55) smoothFrames++;
     if (now - lastQualityCheck >= 2000) {
-      const minRatio = LOW_TIER ? 0.85 : 1;
+      // Capable devices never drop below 75% of their sharpness cap, so the picture stays crisp.
+      const minRatio = LOW_TIER ? 0.85 : Math.max(1, maxPixelRatio * 0.75);
       let nextRatio = renderPixelRatio;
       if (slowFrames >= 18) nextRatio = Math.max(minRatio, renderPixelRatio - 0.2);
       else if (slowFrames <= 3 && smoothFrames >= 80) nextRatio = Math.min(maxPixelRatio, renderPixelRatio + 0.1);
@@ -1185,7 +1212,9 @@ export function createGalleryVfx(
     // At the end the final picture is first built out of particles. Keep the real
     // artwork hidden until that formation has settled, then let it resolve through it.
     const finalResolve = THREE.MathUtils.smoothstep(progress, 0.93, 0.985);
-    const particlePicturePhase = progress > 0.56 && progress < 0.985;
+    // The final picture is the ending: it stays hidden from the first moment of the experience
+    // (no flash of it before the layers) until the particles have formed it.
+    const particlePicturePhase = progress < 0.985;
     const hideTarget = targetTexture ? 0 : particlePicturePhase
       ? Math.max(queueVis * 0.97, 1 - finalResolve)
       : queueVis * 0.97;
@@ -1259,7 +1288,7 @@ export function createGalleryVfx(
     mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing);
 
     // Room particles: keep drifting (slowly while paused), so looking around always shows depth.
-    particleClock += dt * (playing && !holding ? 1 : 0.2);
+    particleClock += playing ? dt : 0;
     if (viewMode === 'hand') {
       particleBoxMin.set(-ROOM.width * 0.49, ROOM.floorY + 0.05, ROOM.backZ + 0.05);
       particleBoxMax.set(ROOM.width * 0.49, ROOM.ceilingY - 0.05, ROOM.backZ + ROOM.depth - 0.1);
@@ -1480,6 +1509,7 @@ export function createGalleryVfx(
         drawProceduralArtwork(artCanvas, next.artworkPreset);
         canvasShaderMat.uniforms.uArtRect!.value.set(0, 0, 1, 1);
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+        showArtwork(null);
         setPictureDepth(null);
         mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
@@ -1531,6 +1561,7 @@ export function createGalleryVfx(
       });
       canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
       analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+      showArtwork(img);
       mediaQueue.setPalette(analyzed.palette);
       syncLayerColors();
       progress = 0.0;
@@ -1549,6 +1580,7 @@ export function createGalleryVfx(
         });
         canvasShaderMat.uniforms.uArtRect!.value.set(...drawImageCoverFit(artCanvas, img, settings.targetVideo));
         analyzed = analyzeArtworkCanvas(artCanvas, analyzed);
+        showArtwork(img);
           mediaQueue.setPalette(analyzed.palette);
         syncLayerColors();
         progress = 0.0;
@@ -1607,6 +1639,8 @@ export function createGalleryVfx(
       mediaQueue.setPlaying(true);
       mediaQueue.restart();
       soundtrack.restart();
+      // From the very start: the final picture stays hidden until the layers have played.
+      pictureHide = settings.targetVideo ? 0 : 1;
     },
 
     setSoundtrack(url: string | null) {

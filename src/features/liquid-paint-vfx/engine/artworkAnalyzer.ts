@@ -283,9 +283,11 @@ export function drawProceduralArtwork(canvas: HTMLCanvasElement, preset: Artwork
  * Returns where the picture sits on the canvas in texture UV (x0, y0, x1, y1; y up), so the
  * empty bars of a contain-fit can be made see-through in Camera view.
  */
-export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageElement, contain = false): [number, number, number, number] {
-  canvas.width = ART_WIDTH;
-  canvas.height = ART_HEIGHT;
+export function drawImageCoverFit(canvas: HTMLCanvasElement, img: HTMLImageElement, contain = false,
+  W = ART_WIDTH, H = ART_HEIGHT): [number, number, number, number] {
+  canvas.width = W;
+  canvas.height = H;
+  const ART_WIDTH = W, ART_HEIGHT = H; // the same fit at any size (the display copy is sharper)
   const ctx = canvas.getContext('2d')!;
   const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
   if (contain) {

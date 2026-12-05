@@ -54,7 +54,8 @@ try {
   await page.$eval('.lpv-canvas-host', (el) => { el.style.width = '300px'; });
   await page.waitForFunction(() => {
     const canvas = document.querySelector('.lpv-canvas-host canvas');
-    return canvas?.width === 450 && Math.round(canvas.getBoundingClientRect().width) === 300;
+    // 300 CSS px at the low-tier cap (1.5×), or a little less while adaptive quality steps down under load (min 0.85×).
+    return canvas && canvas.width >= 255 && canvas.width <= 450 && Math.round(canvas.getBoundingClientRect().width) === 300;
   });
   await page.$eval('.lpv-canvas-host', (el) => { el.style.width = ''; });
   await page.setViewport({ width: 844, height: 390, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });

@@ -63,6 +63,8 @@ interface PictureResource { key: string; canvas: HTMLCanvasElement; texture: THR
 /** Layer frame for the room particles: where it is, how big, how visible and its colour. */
 export interface LayerFrame {
   position: THREE.Vector3; halfW: number; halfH: number;
+  /** World-space half-width and half-height axes, following the layer's own tilt and turn. */
+  axisX: THREE.Vector3; axisY: THREE.Vector3;
   /** 0..1: how much the particles gather on it now (it is flying and visible). */
   strength: number;
   progress: number; visibility: number;
@@ -136,6 +138,7 @@ const ECHO_STRENGTH = [0.58, 0.46, 0.34, 0.24];
 const echoInverse = new THREE.Matrix4();
 const echoTarget = new THREE.Vector3();
 const scratchScale = new THREE.Vector3();
+const scratchQuat = new THREE.Quaternion();
 
 export class MediaDepthQueue {
   /** The flying layers. */
@@ -273,6 +276,8 @@ export class MediaDepthQueue {
   /** Rewind every clip to its first frame (Replay). */
   restart(): void {
     for (const c of this.clips) { try { c.video.currentTime = 0; } catch { /* not seekable yet */ } }
+    // Replay starts the flight itself from the beginning too, not only the videos.
+    this.rebuildItems();
     this.syncPlayback();
   }
   setSuspended(suspended: boolean): void { this.suspended = suspended; this.syncPlayback(); }
@@ -601,7 +606,8 @@ export class MediaDepthQueue {
       const slot = this.slots[i]!;
       const mesh = slot.mesh;
       if (i >= this.activeCount) { mesh.visible = false; continue; }
-      if (visibility > 0.05) {
+      // Paused: every layer stays exactly where it is (the viewer can still look around it).
+      if (visibility > 0.05 && playing) {
         slot.progress += dt * ADVANCE_RATE;
         while (slot.progress >= 1) {
           slot.progress -= 1;
@@ -716,7 +722,7 @@ export class MediaDepthQueue {
     out.length = n;
     for (let i = 0; i < n; i++) {
       const slot = this.slots[i]!;
-      const f = out[i] ?? (out[i] = { position: new THREE.Vector3(), halfW: 0.5, halfH: 0.5, strength: 0, progress: 0, visibility: 0, color: new THREE.Color(), quad: [] });
+      const f = out[i] ?? (out[i] = { position: new THREE.Vector3(), halfW: 0.5, halfH: 0.5, axisX: new THREE.Vector3(), axisY: new THREE.Vector3(), strength: 0, progress: 0, visibility: 0, color: new THREE.Color(), quad: [] });
       const p = slot.progress;
       const shown = slot.mesh.visible && !!slot.item;
       if (shown) {
@@ -724,6 +730,9 @@ export class MediaDepthQueue {
         slot.mesh.getWorldScale(scratchScale);
         f.halfW = scratchScale.x / span / 2;
         f.halfH = scratchScale.y / span / 2;
+        slot.mesh.getWorldQuaternion(scratchQuat);
+        f.axisX.set(f.halfW, 0, 0).applyQuaternion(scratchQuat);
+        f.axisY.set(0, f.halfH, 0).applyQuaternion(scratchQuat);
         f.color = slot.item!.color;
         f.quad = slot.item!.quad;
       }

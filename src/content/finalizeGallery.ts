@@ -23,7 +23,7 @@ export interface GallerySnapshot {
   decor?: Media[];
   /** The creator's own sound track (one). */
   audio?: Media[];
-  /** Measure the picture's depth with the on-device model (default yes). */
+  /** Measure the picture's depth with the on-device model (the creator turns this on). */
   measureDepth?: boolean;
 }
 
@@ -71,7 +71,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   // Real depth of the picture, measured once here (free on-device model) so viewers never run the model.
   // Optional: if it cannot be measured (offline, old device) the particles guess depth from brightness.
   const depthMap: { src: string; name: string }[] = [];
-  if (snapshot.measureDepth !== false) {
+  if (snapshot.measureDepth === true) {
     try {
       progress(1);
       const { estimateDepth } = await import('../analysis/depth');

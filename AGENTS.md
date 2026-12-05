@@ -71,6 +71,16 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 
 ## Status (update me)
 
+**Pause freezes everything, Replay from the start, final picture hidden until the end, sharp final picture (2026-12-05):**
+- **Pause:** the layer flight (`MediaDepthQueue.update` only advances while playing), the animation clock (`elapsed`: smoke, echoes, shaders) and the particle clock all stop on Pause. The camera can still be turned to look around the frozen moment.
+- **Replay:** restarts the flight itself (`restart()` re-spreads the slots) as well as the videos and the sound.
+- **Final picture:** hidden from the first moment (`pictureHide` starts at 1, and Replay sets it to 1). It is the ending, shown only once the particles have formed it.
+- **Sharpness:** the visible picture is drawn on a separate high-resolution canvas (`showArtwork`: up to 3×, i.e. 1536×1920, or 1.5× on low tier, never above the photo's own size), with mipmaps and anisotropy. The 512×640 canvas is only used for analysis. Adaptive quality never drops a capable device below 75% of its pixel-ratio cap.
+- **Depth:** measured at Save only when the creator asks (`measureDepth: true`); tests skip it.
+- **touch-e2e:** now accepts the adaptive pixel ratio (255–450 px for 300 CSS px on low tier).
+- **Note:** a second agent (Codex) works in this same folder. Its commit a0f0979 swept in uncommitted work from this agent (edge particles on the real layer axes). Re-read files before editing.
+- **Still to do (owner's asks):** a views count plus viewer devices, shown only in the creator (never to viewers). Layer drag-reorder is limited to one step. Particles spread further around in Camera view, with live colour from the layers. Layers fill the screen like a film frame. Camera zoom/framing control and an aspect-fit default.
+
 **Tracking, particle reformation and compatibility release (2026-12-05):**
 - Commit `a0f0979` (`Improve AR tracking and particle reformation`) was pushed to `origin/master`, with Kethan `<Kethann@users.noreply.github.com>` as sole author and committer.
 - The existing `arx` Cloudflare Worker was deployed with `npm run deploy` and the live deployment smoke test passed: public library, protected creator/API, exact deployed asset hashes, real uploaded-image matching, readiness/entry/Home cleanup, and no public-viewer console errors.
@@ -522,3 +532,4 @@ All entries are from 2026-12-01.
 | (2026-12-04) Particles with real depth around the room, random speeds, joining the smoke, bokeh up close, colours from each frame's palette | Scene-anchored GPU particles; per-layer four-colour palettes that follow videos; few bokeh discs so Camera view never fogs. |
 | (2026-12-04) Particles form the final picture; use a model for real depth | The existing free on-device Depth Anything V2 Small gives the formation its depth (skipped on low tier and slow data). Storing depth at save time is the next step. |
 | (2026-12-04) The sound should be my own, added at the end; more particles; the Hand room is still too bright; particle colours from the picture's palette; fix the smoke; Pause/Play must work | Save step sound upload (saved and published); perceptual Room lights slider, default dim; 4200 particles in the picture's palette; lighter smoke; Pause/Play verified. Depth moved to Save so play never freezes. |
+| (2026-12-05) Pause must stop the whole animation and particles while I can still look around; Replay from the start; don't show the final picture at the start; the final picture was blurred; particles had gaps to the layer edges | Pause freezes the flight, clock and particles; Replay restarts the flight; picture hidden until the end; high-resolution display canvas; edge particles on the real layer axes. |

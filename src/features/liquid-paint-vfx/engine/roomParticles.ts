@@ -71,7 +71,9 @@ export class RoomParticles {
         uBoxMax: { value: new THREE.Vector3(4, 3, 8) },
         uLayerCount: { value: 0 },
         uLayerPos: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector4()) },
-        uLayerSize: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector2(0.5, 0.5)) },
+        // Each layer's own half-width and half-height axes in world space (its tilt and turn included).
+        uLayerAx: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector3(0.5, 0, 0)) },
+        uLayerAy: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector3(0, 0.5, 0)) },
         uLayerCol: { value: Array.from({ length: PARTICLE_LAYERS * 4 }, () => new THREE.Color(1, 0.8, 0.5)) },
         uSettle: { value: Array.from({ length: PARTICLE_LAYERS }, () => 0) },
         uPalette: { value: Array.from({ length: 6 }, () => new THREE.Color(1, 0.78, 0.45)) },
@@ -96,7 +98,8 @@ export class RoomParticles {
         uniform vec3 uBoxMax;
         uniform int uLayerCount;
         uniform vec4 uLayerPos[${PARTICLE_LAYERS}];
-        uniform vec2 uLayerSize[${PARTICLE_LAYERS}];
+        uniform vec3 uLayerAx[${PARTICLE_LAYERS}];
+        uniform vec3 uLayerAy[${PARTICLE_LAYERS}];
         uniform vec3 uLayerCol[${PARTICLE_LAYERS * 4}];
         uniform float uSettle[${PARTICLE_LAYERS}];
         uniform vec3 uPalette[6];
@@ -146,18 +149,30 @@ export class RoomParticles {
           if (uLayerCount > 0) k = int(aRole.y * float(uLayerCount) - 0.0001);
           if (aRole.x > 0.5 && uLayerCount > 0) {
             vec4 L = uLayerPos[k];
-            vec2 hs = uLayerSize[k];
-            // A spot on the layer's edge that creeps slowly around it, pushed out into its smoke.
+            vec3 ax = uLayerAx[k];
+            vec3 ay = uLayerAy[k];
+            vec2 hs = vec2(max(length(ax), 0.001), max(length(ay), 0.001));
             float per = 2.0 * (hs.x + hs.y);
-            float e = fract(aRole.z + uTime * 0.004 * (aRand.x - 0.5)) * 2.0 * per;
+            // A spot on the layer's edge; each one creeps around it at its own pace and direction.
+            float creep = (aRand.x - 0.5) * (0.012 + 0.03 * aRand.z);
+            float e = fract(aRole.z + uTime * creep) * 2.0 * per;
             vec2 q; vec2 n;
             if (e < 2.0 * hs.x) { q = vec2(-hs.x + e, -hs.y); n = vec2(0.0, -1.0); }
             else if (e < 2.0 * hs.x + 2.0 * hs.y) { q = vec2(hs.x, -hs.y + e - 2.0 * hs.x); n = vec2(1.0, 0.0); }
             else if (e < 4.0 * hs.x + 2.0 * hs.y) { q = vec2(hs.x - (e - 2.0 * hs.x - 2.0 * hs.y), hs.y); n = vec2(0.0, 1.0); }
             else { q = vec2(-hs.x, hs.y - (e - 4.0 * hs.x - 2.0 * hs.y)); n = vec2(-1.0, 0.0); }
-            float out_ = (0.02 + 0.16 * aRand.z * aRand.z) * (n.y < 0.0 ? 1.4 : 1.0);
-            vec3 wob = vec3(sin(t * 1.3), cos(t * 1.1), sin(t * 0.9)) * 0.03;
-            vec3 edgePos = L.xyz + vec3(q + n * out_, (aRand.y - 0.5) * 0.16) + wob;
+            // Right on the soft edge: most sit within a few centimetres either side of it (inside the
+            // smoky feather or just outside), breathing in and out, so there is no gap to the layer.
+            float spread = aRand.z * aRand.z;
+            float out_ = mix(-0.035, 0.045, aRand.w) + spread * 0.06 * (n.y < 0.0 ? 1.3 : 1.0);
+            out_ += sin(t * (1.6 + aRand.x * 2.0) + aRand.y * 20.0) * 0.018;
+            vec2 qn = (q + n * out_) / hs;           // -1..1 across the layer
+            vec3 axN = ax / hs.x;
+            vec3 ayN = ay / hs.y;
+            vec3 facing = normalize(cross(axN, ayN));
+            vec3 wob = (axN * sin(t * 1.3 + aRand.w * 9.0) + ayN * cos(t * 1.1 + aRand.z * 7.0)) * 0.012
+              + facing * ((aRand.y - 0.5) * 0.05 + sin(t * 0.9) * 0.01);
+            vec3 edgePos = L.xyz + ax * qn.x + ay * qn.y + wob;
             vec3 edgeCol = uLayerCol[k * 4 + (q.y > 0.0 ? 0 : 2) + (q.x > 0.0 ? 1 : 0)];
             gatherAmt = L.w;
             pos = mix(freePos, edgePos, gatherAmt);
@@ -281,14 +296,16 @@ export class RoomParticles {
     const n = Math.min(PARTICLE_LAYERS, frames.length);
     u.uLayerCount!.value = n;
     const pos = u.uLayerPos!.value as THREE.Vector4[];
-    const size = u.uLayerSize!.value as THREE.Vector2[];
+    const axX = u.uLayerAx!.value as THREE.Vector3[];
+    const axY = u.uLayerAy!.value as THREE.Vector3[];
     const col = u.uLayerCol!.value as THREE.Color[];
     const settle = u.uSettle!.value as number[];
     for (let k = 0; k < PARTICLE_LAYERS; k++) {
       const f = frames[k];
       if (!f || k >= n) { pos[k]!.w = 0; this.settle[k] = Math.max(0, this.settle[k]! - dt * 0.4); settle[k] = this.settle[k]!; continue; }
       pos[k]!.set(f.position.x, f.position.y, f.position.z, f.strength);
-      size[k]!.set(f.halfW, f.halfH);
+      axX[k]!.copy(f.axisX);
+      axY[k]!.copy(f.axisY);
       for (let q = 0; q < 4; q++) col[k * 4 + q]!.copy(f.quad[q] ?? f.color);
       // The card starts dissolving into its cohort shortly after it crosses the third layer,
       // then the particles settle into the final frame instead of leaving a fading rectangle.
