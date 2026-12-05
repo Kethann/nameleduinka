@@ -79,6 +79,7 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 - **Brush entrance softened:** strokes have wide feathered sides and fading tips (no sharp shards), and melt into the feathered layer edge instead of being cut by it.
 - **Settings:** `lightLeaks`, `screenLeak` (default on; old projects get them on). `gallery-finalize-e2e` checks the switches and saving.
 - **Cost:** perf probe busy frame 27 ms, same as before.
+- **Released:** commit 3cf763b (Kethan only), pushed to `origin/master`; `arx` Worker version 9283eeda-7401-448f-96a9-caf302a0cece deployed; `npm run check` and the live deployment smoke test passed.
 
 **Smooth frame rate, Experience it waits for a fully loaded and measured scene (2026-12-06):**
 - **Cause found:** a busy frame (flight + echoes + particles) took 163 ms in the phone-sized test (2.5x pixels) vs 49.5 ms before the iPhone change. The pixel cap had been raised to 2.5 (about 1.6x more pixels than 2), and adaptive quality counted *slow frames* with dt clamped to 50 ms, so at very low fps it never stepped down.
