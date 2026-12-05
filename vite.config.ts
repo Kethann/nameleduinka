@@ -34,6 +34,16 @@ export default defineConfig(({ mode }) => ({
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 4000,
+    rollupOptions: {
+      output: {
+        // three.js in its own file: it rarely changes, so after an update phones keep it from their cache and
+        // only download the (smaller) app code again.
+        manualChunks(id) {
+          if (id.includes('node_modules/three/')) return 'three';
+          return undefined;
+        },
+      },
+    },
   },
   test: {
     environment: 'node',

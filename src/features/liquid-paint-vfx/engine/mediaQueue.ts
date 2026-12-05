@@ -90,6 +90,7 @@ function detectBars(source: CanvasImageSource): CropRect | null {
   } catch { return null; }
 }
 const FULL = () => new THREE.Vector4(0, 0, 1, 1);
+const SOUND_GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 /** Film light-leak colours: each layer gets two of these (nudged towards its own colour). */
 // Taken from real film burns: mostly warm (amber, orange, red), with magenta, violet and a cool teal.
 const LEAK_PALETTE = [
@@ -168,8 +169,6 @@ export class MediaDepthQueue {
   private smokeBlend = 0.6;
   private echoes = true;
   private lightLeaks = true;
-  /** Light-leak colours of the layer nearest the viewer, for the screen light leak. */
-  readonly frontLeak: [THREE.Color, THREE.Color] = [new THREE.Color(1, 0.42, 0.1), new THREE.Color(0.55, 0.2, 0.95)];
   private readonly leakTint = new THREE.Color();
   /** New every time the gallery opens, so the smoke never forms the same way twice. */
   private readonly sessionSeed = Math.random() * 997;
@@ -200,7 +199,9 @@ export class MediaDepthQueue {
   private heroStrength = 0;
 
   constructor(initialPalette: PaletteSwatch[], options: { lowTier?: boolean } = {}) {
-    if (typeof window !== 'undefined') window.addEventListener('pointerdown', this.allowSound, true);
+    // Sound may only start inside a real user gesture: on phones a touch counts when it ends (not when it
+    // starts), so listen to the events browsers accept. Unmuting outside a gesture makes Safari pause the video.
+    if (typeof window !== 'undefined') for (const type of SOUND_GESTURES) window.addEventListener(type, this.allowSound, true);
     this.palette = initialPalette;
     this.lowTier = !!options.lowTier;
     this.slotCount = this.lowTier ? 4 : 6;
@@ -326,6 +327,7 @@ export class MediaDepthQueue {
     this.loadGeneration++;
     for (const cancel of [...this.pendingLoads]) cancel();
     for (const c of this.clips) {
+      c.video.removeEventListener('pause', this.onClipPaused);
       c.video.pause();
       c.video.removeAttribute('src');
       c.video.load();
@@ -401,6 +403,7 @@ export class MediaDepthQueue {
       throw failure.reason;
     }
     this.clips = loaded;
+    for (const c of loaded) c.video.addEventListener('pause', this.onClipPaused);
     for (const c of loaded) { const info = sampleImageInfo(c.video, this.sampleCtx); c.color.copy(info.color); info.quad.forEach((q, k) => c.quad[k]!.copy(q)); this.checkVideoBars(c); }
     this.rebuildItems();
     this.syncPlayback();
@@ -577,7 +580,24 @@ export class MediaDepthQueue {
 
   /** The phone refused sound: clips stay silent until the next tap allows it (no mute/unmute loop). */
   private soundBlocked = false;
-  private readonly allowSound = () => { this.soundBlocked = false; };
+  private readonly allowSound = () => {
+    if (!this.unmuteVideo || !this.clips.length) return;
+    this.soundBlocked = false;
+    // Inside the gesture: give every playing clip the right to sound (unmute, play, and put back muted in
+    // the same moment, so nothing is heard), then let the layer in front speak. Later changes of the
+    // speaking layer then never make the phone pause a video.
+    this.clips.forEach((c, index) => {
+      if (!this.clipWanted(index)) return;
+      const v = c.video;
+      const wasMuted = v.muted;
+      v.muted = false;
+      Promise.resolve(v.play()).catch(() => undefined);
+      v.muted = wasMuted;
+    });
+    this.updateVideoAudio();
+  };
+  /** The browser paused a clip that should play (for example sound refused): start it again at once. */
+  private readonly onClipPaused = () => { if (this.clips.length) queueMicrotask(() => this.syncPlayback()); };
   private reconcileTimer = 0;
 
   /**
@@ -667,7 +687,6 @@ export class MediaDepthQueue {
     const sampleNow = this.sampleTimer >= 0.25;
     if (sampleNow) this.sampleTimer = 0;
     let heroDist = Infinity;
-    let frontScore = 0.02;
     const shownClips = new Set<number>();
 
     for (let i = 0; i < this.slots.length; i++) {
@@ -751,9 +770,6 @@ export class MediaDepthQueue {
         const leakA = u.uLeakA!.value as THREE.Color, leakB = u.uLeakB!.value as THREE.Color;
         leakA.copy(LEAK_PALETTE[la]!).lerp(this.leakTint, 0.3);
         leakB.copy(LEAK_PALETTE[lb]!).lerp(this.leakTint, 0.3);
-        // The screen light leak follows the layer nearest the viewer that is really on show.
-        const score = visibility * (1 - p) * THREE.MathUtils.smoothstep(p, 0.02, 0.12);
-        if (score > frontScore) { frontScore = score; this.frontLeak[0].copy(leakA); this.frontLeak[1].copy(leakB); }
       }
 
       // 3D smoke puffs share the layer's texture, so their colour is the media's own at each edge.
@@ -907,7 +923,7 @@ export class MediaDepthQueue {
   }
 
   dispose(): void {
-    if (typeof window !== 'undefined') window.removeEventListener('pointerdown', this.allowSound, true);
+    if (typeof window !== 'undefined') for (const type of SOUND_GESTURES) window.removeEventListener(type, this.allowSound, true);
     this.clearVideoElements();
     for (const r of [...this.photos, ...this.texts, ...this.demos]) r.texture.dispose();
     this.photos = []; this.texts = []; this.demos = [];

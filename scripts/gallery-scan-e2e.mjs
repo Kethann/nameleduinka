@@ -238,7 +238,10 @@ try {
   const tilt = (beta) => page.evaluate((b) => { window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 30, beta: b, gamma: 0 })); return document.querySelector('.lpv-canvas-host').dataset.phoneTilt; }, beta);
   assert.equal(await tilt(90), '90');
   assert.equal(await tilt(0), '0');
-  assert.equal(await page.$eval('.lpv-canvas-host', (el) => el.dataset.motionTracking), 'picture', 'Motion events while the picture is in view keep picture tracking');
+  // Motion events never lose the picture: it keeps tracking, or (once the lock has settled) stays anchored at
+  // the picture's place for the rest of the animation and only turns with the phone.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert(['picture', 'anchored'].includes(await page.$eval('.lpv-canvas-host', (el) => el.dataset.motionTracking)), 'Motion events while the picture is in view keep it held');
   await click('Home'); await page.waitForSelector('.lpv-start');
   console.log('PASS: Camera view locks onto the real picture after the scan and follows it');
   // Fake-camera Chrome flags can override browser permission settings. Reject the

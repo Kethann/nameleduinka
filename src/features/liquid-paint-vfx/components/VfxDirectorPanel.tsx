@@ -210,6 +210,8 @@ export function VfxDirectorPanel({
   const stepRef: Record<Step, RefObject<HTMLElement | null>> = { picture: targetStepRef, layers: mediaStepRef, look: lookStepRef, save: saveStepRef };
   // Tabs never take focus on press (see onMouseDown), so the step keeps it.
   // If the browser was mid-layout (rotation, resize) the focus can be dropped, so check and retry briefly.
+  const keepFocusCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => keepFocusCleanup.current?.(), []);
   const revealStep = (element: HTMLElement | null, until = performance.now() + 6000) => {
     if (!element?.isConnected) return;
     // A slow phone (busy drawing the 3D scene) can still be showing the old step or handling the tap:
@@ -219,9 +221,10 @@ export function VfxDirectorPanel({
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'start', behavior: 'instant' });
     if (document.activeElement !== element) { retry(); return; }
-    // A late tap (or a re-render) can drop focus back to the page for a moment after the step opens.
-    // Until the same deadline (a busy phone can be seconds late), if focus falls to nothing, put it back
-    // on the step (never steal it from a control).
+    // A late tap (or a re-render on a busy phone) can drop focus back to the page after the step opens.
+    // While this step is the one shown, if focus falls to nothing, put it back on the step (never steal it
+    // from a control). The guard is removed as soon as another step is revealed.
+    keepFocusCleanup.current?.();
     const keep = (e: FocusEvent) => {
       if (e.relatedTarget) return;
       window.setTimeout(() => {
@@ -230,7 +233,7 @@ export function VfxDirectorPanel({
       }, 0);
     };
     element.addEventListener('focusout', keep);
-    window.setTimeout(() => element.removeEventListener('focusout', keep), Math.max(1800, until - performance.now()));
+    keepFocusCleanup.current = () => { element.removeEventListener('focusout', keep); keepFocusCleanup.current = null; };
   };
   const goTo = (next: Step) => {
     // The step already shown does not re-render, so move focus to it straight away.
@@ -453,34 +456,35 @@ export function VfxDirectorPanel({
 
           <section role="tabpanel" id={`${bodyId}-panel-look`} aria-labelledby={`${bodyId}-tab-look`} className="lpv-sec" ref={lookStepRef} tabIndex={-1} aria-label="Look" hidden={step !== 'look'}>
             <h4><span className="lpv-step-no">3</span> Look</h4>
-            <label className="lpv-check"><input type="checkbox" checked={settings.spiritEchoes}
-              onChange={(event) => onChangeSettings({ spiritEchoes: event.target.checked })} /><span>Spirit echoes behind layers</span></label>
-            <label className="lpv-check"><input type="checkbox" checked={settings.lightLeaks}
-              onChange={(event) => onChangeSettings({ lightLeaks: event.target.checked })} /><span>Light leaks on layer edges</span></label>
-            <label className="lpv-check"><input type="checkbox" checked={settings.screenLeak}
-              onChange={(event) => onChangeSettings({ screenLeak: event.target.checked })} /><span>Light leak on screen edges</span></label>
-            <label className="lpv-check"><input type="checkbox" checked={settings.smokeEnabled}
-              onChange={(event) => onChangeSettings({ smokeEnabled: event.target.checked })} /><span>Show smoke</span></label>
-            {settings.smokeEnabled && <>
-              <SliderField label="Smoke amount" value={settings.smokeDensity} min={0.25} max={1.5} step={0.01}
-                onChange={(v) => onChangeSettings({ smokeDensity: v })} />
-              <SliderField label="Smoke on layer edges" value={settings.smokeBlend} min={0} max={1} step={0.01}
-                onChange={(value) => onChangeSettings({ smokeBlend: value })} />
-              <small className="lpv-hint">Edge smoke takes its colour from each layer, side by side.</small>
-            </>}
-            <label className="lpv-check"><input type="checkbox" checked={settings.effectSound ?? true}
-              onChange={(e) => onChangeSettings({ effectSound: e.target.checked })} /><span>Effect sound (ambient and whooshes)</span></label>
-            <SliderField label="Room particles" value={settings.roomParticles ?? 0.7} min={0} max={1} step={0.01}
-              onChange={(v) => onChangeSettings({ roomParticles: v })} />
-            <small className="lpv-hint">Glowing specks around the room, in the colours of the layers. They gather on the layer edges and settle into the picture.</small>
-            <SliderField label="Speed" value={settings.timelineSpeed} min={0.4} max={2.2} step={0.05}
-              onChange={(v) => onChangeSettings({ timelineSpeed: v })} />
-            <label className="lpv-check"><input type="checkbox" checked={settings.autoReturn}
-              onChange={(e) => onChangeSettings({ autoReturn: e.target.checked })} /><span>Loop forever</span></label>
-            {isPicture && <>
+            <div className="lpv-look-group" role="group" aria-labelledby={`${bodyId}-look-effects`}>
+              <div className="lpv-look-title" id={`${bodyId}-look-effects`}>Effects</div>
+              <label className="lpv-check"><input type="checkbox" checked={settings.spiritEchoes}
+                onChange={(event) => onChangeSettings({ spiritEchoes: event.target.checked })} /><span>Echoes behind layers</span></label>
+              <label className="lpv-check"><input type="checkbox" checked={settings.lightLeaks}
+                onChange={(event) => onChangeSettings({ lightLeaks: event.target.checked })} /><span>Light leaks on layer edges</span></label>
+              <label className="lpv-check"><input type="checkbox" checked={settings.screenLeak}
+                onChange={(event) => onChangeSettings({ screenLeak: event.target.checked })} /><span>Coloured light in the room</span></label>
+              <label className="lpv-check"><input type="checkbox" checked={settings.smokeEnabled}
+                onChange={(event) => onChangeSettings({ smokeEnabled: event.target.checked })} /><span>Show smoke</span></label>
+              {settings.smokeEnabled && <SliderField label="Smoke amount" value={settings.smokeDensity} min={0.25} max={1.5} step={0.01}
+                onChange={(v) => onChangeSettings({ smokeDensity: v })} />}
+              <SliderField label="Room particles" value={settings.roomParticles ?? 0.7} min={0} max={1} step={0.01}
+                onChange={(v) => onChangeSettings({ roomParticles: v })} />
+            </div>
+            <div className="lpv-look-group" role="group" aria-labelledby={`${bodyId}-look-play`}>
+              <div className="lpv-look-title" id={`${bodyId}-look-play`}>Playback</div>
+              <SliderField label="Speed" value={settings.timelineSpeed} min={0.4} max={2.2} step={0.05}
+                onChange={(v) => onChangeSettings({ timelineSpeed: v })} />
+              <label className="lpv-check"><input type="checkbox" checked={settings.autoReturn}
+                onChange={(e) => onChangeSettings({ autoReturn: e.target.checked })} /><span>Loop forever</span></label>
+              <label className="lpv-check"><input type="checkbox" checked={settings.effectSound ?? true}
+                onChange={(e) => onChangeSettings({ effectSound: e.target.checked })} /><span>Effect sound (ambient and whooshes)</span></label>
+            </div>
+            {isPicture && <div className="lpv-look-group" role="group" aria-labelledby={`${bodyId}-look-room`}>
+              <div className="lpv-look-title" id={`${bodyId}-look-room`}>Room (Hand view)</div>
               <label className="lpv-check"><input type="checkbox" checked={settings.dimRoomDuringVideo}
                 onChange={(e) => onChangeSettings({ dimRoomDuringVideo: e.target.checked })} /><span>Dim the room while layers play</span></label>
-              <SliderField label="Room lights (Hand view)" value={settings.roomLights ?? 0.3} min={0.05} max={1} step={0.01}
+              <SliderField label="Room lights" value={settings.roomLights ?? 0.3} min={0.05} max={1} step={0.01}
                 onChange={(v) => onChangeSettings({ roomLights: v })} />
               <div className="lpv-field-label">Room wall</div>
               <div className="lpv-chip-row">
@@ -489,7 +493,7 @@ export function VfxDirectorPanel({
                     onClick={() => onChangeSettings({ wallStyle: id })}>{label}</button>
                 ))}
               </div>
-            </>}
+            </div>}
 
             {isPicture && onAddDecorPicture && onAddDecor && <RoomDecorEditor decor={settings.roomDecor} pictures={decorPictures}
               selected={decorSelected} onSelect={(index) => onSelectDecor?.(index)}
@@ -536,16 +540,18 @@ export function VfxDirectorPanel({
                 {([['smokeX', 'Smoke left / right', -3, 3], ['smokeY', 'Smoke up / down', -2, 2], ['smokeZ', 'Smoke depth', -2, 2]] as const)
                   .map(([key, label, min, max]) => <SliderField key={key} label={label} value={settings[key]} min={min} max={max} step={0.05}
                     onChange={(value) => onChangeSettings({ [key]: value })} />)}
-                <SliderField label="Smoke Size" value={settings.smokeSize} min={0.6} max={2.2} step={0.05} onChange={(v) => onChangeSettings({ smokeSize: v })} />
-                <SliderField label="Room Flow Spread" value={settings.roomSpread} min={0.35} max={2.0} step={0.02} onChange={(v) => onChangeSettings({ roomSpread: v })} />
+                <SliderField label="Smoke on layer edges" value={settings.smokeBlend} min={0} max={1} step={0.01}
+                  onChange={(value) => onChangeSettings({ smokeBlend: value })} />
+                <SliderField label="Smoke size" value={settings.smokeSize} min={0.6} max={2.2} step={0.05} onChange={(v) => onChangeSettings({ smokeSize: v })} />
+                <SliderField label="Room flow spread" value={settings.roomSpread} min={0.35} max={2.0} step={0.02} onChange={(v) => onChangeSettings({ roomSpread: v })} />
                 <button type="button" className="lpv-btn-wide" onClick={() => onChangeSettings({ smokeEnabled: true,
                   smokeX: 0, smokeY: 0, smokeZ: 0, smokeDensity: 0.7, smokeSize: 1.1, smokeBlend: 0.6 })}>Reset smoke</button>
               </div>
               <div className="lpv-advanced-group">
                 <div className="lpv-field-label">Paint</div>
-                <SliderField label="Extraction Amount" value={settings.extractAmount} min={0.2} max={1.0} step={0.01} onChange={(v) => onChangeSettings({ extractAmount: v })} />
-                <SliderField label="Splash Size" value={settings.splashSize} min={0.55} max={1.5} step={0.01} onChange={(v) => onChangeSettings({ splashSize: v })} />
-                <SliderField label="Palette Richness" value={settings.paletteRichness} min={0.75} max={1.4} step={0.01} onChange={(v) => onChangeSettings({ paletteRichness: v })} />
+                <SliderField label="Paint lift amount" value={settings.extractAmount} min={0.2} max={1.0} step={0.01} onChange={(v) => onChangeSettings({ extractAmount: v })} />
+                <SliderField label="Splash size" value={settings.splashSize} min={0.55} max={1.5} step={0.01} onChange={(v) => onChangeSettings({ splashSize: v })} />
+                <SliderField label="Colour richness" value={settings.paletteRichness} min={0.75} max={1.4} step={0.01} onChange={(v) => onChangeSettings({ paletteRichness: v })} />
                 <div className="lpv-chip-row" aria-label="Paint finish">
                   {([['wet-acrylic', 'Wet'], ['oil-impasto', 'Oil'], ['gouache', 'Matte']] as Array<[PaintFinish, string]>).map(([id, label]) => (
                     <button key={id} type="button" className={`lpv-chip ${settings.paintFinish === id ? 'active' : ''}`} aria-pressed={settings.paintFinish === id}

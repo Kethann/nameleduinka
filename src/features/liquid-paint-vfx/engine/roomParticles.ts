@@ -31,7 +31,7 @@ export class RoomParticles {
     // Fixed seed per index: the same room every time a gallery opens on this device.
     const rnd = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
     // Find a factor close to the portrait frame's 0.8 aspect. This gives every
-    // row the same number of dots (4200 = 60×70, low tier 1400 = 35×40), rather
+    // row the same number of dots (5600 = 70×80, low tier 1800 = 40×45), rather
     // than leaving a sparse unfinished band at the bottom of the final image.
     let artCols = Math.ceil(Math.sqrt(count * 0.8));
     const maxCols = Math.ceil(Math.sqrt(count) * 1.5);
@@ -279,7 +279,16 @@ export class RoomParticles {
           float freeDim = mix(0.8, 1.0, gatherAmt); // drifting ones are quieter than the gathered ones
           // Outward-streaming edge dots fade as they leave (only while on the edge, not once settled into the picture).
           float flowFade = mix(1.0, edgeLife, clamp(gatherAmt - formAmt, 0.0, 1.0));
-          vAlpha = uAmount * wrapFade * twinkle * tooClose * freeDim * flowFade * mix(1.0, 0.2, near) * step(0.0, depth);
+          // Many particles round the picture and along the layers' flight path (picture to viewer); past those
+          // surroundings they thin out to only a few. Each free dot has its own threshold, so crossing out
+          // of the busy area it fades away softly (no edge line), and gathered/forming dots always stay.
+          vec3 toCam = cameraPosition - uCenter;
+          float along = clamp(dot(pos - uCenter, toCam) / max(dot(toCam, toCam), 1e-4), 0.0, 1.0);
+          vec3 offPath = (pos - (uCenter + toCam * along)) * vec3(0.75, 1.0, 1.0);
+          float density = mix(1.0, 0.07, smoothstep(1.5, 3.8, length(offPath)));
+          float keepHash = fract(aRand.z * 91.7 + aRand.w * 13.13 + aRand.x * 5.3);
+          float thin = mix(smoothstep(keepHash, keepHash + 0.06, density), 1.0, gatherAmt);
+          vAlpha = uAmount * wrapFade * twinkle * tooClose * freeDim * flowFade * thin * mix(1.0, 0.2, near) * step(0.0, depth);
           vColor = col;
         }
       `,

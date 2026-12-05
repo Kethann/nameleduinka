@@ -653,14 +653,16 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
             float v = dot(rel, vec2(-dir.y, dir.x));       // across it
             float sk = clamp(brushT * 2.2 - fk * 0.28, 0.0, 1.0);
             sk = 1.0 - (1.0 - sk) * (1.0 - sk);            // fast start, slows as it finishes
-            float bristle = fbm4(vec2(u * 2.5, v * 55.0) + uSeed * 3.0 + fk * 5.0);
+            // Broad, blotchy paint texture (no fine lines along the stroke, which read as light rays).
+            float bristle = fbm4(vec2(u * 3.0, v * 5.0) + uSeed * 3.0 + fk * 5.0);
             // Soft-edged strokes: wide feathered sides and tips that fade out (no sharp shards or spikes).
             float width = (0.2 + r2 * 0.14) * (0.88 + 0.24 * bristle);
             float side = 1.0 - smoothstep(width * 0.45, width * 1.1, abs(v) + (bristle - 0.5) * 0.03);
             float reach = sk * 0.95;
             float tip = 1.0 - smoothstep(reach - 0.22, reach + 0.06, abs(u) + (fbm4(vec2(v * 9.0, u * 3.0) + fk) - 0.5) * 0.1);
             // Inside the stroke the paint is a little streaky until it settles.
-            float streak = mix(0.7 + 0.3 * smoothstep(0.35, 0.6, bristle), 1.0, smoothstep(0.6, 1.0, sk));
+            // Only a faint hint of bristles (strong parallel lines read as light rays).
+            float streak = mix(0.9 + 0.1 * smoothstep(0.35, 0.6, bristle), 1.0, smoothstep(0.5, 0.9, sk));
             painted = max(painted, side * tip * streak);
           }
           reveal = max(painted, smoothstep(0.82, 1.0, brushT));
@@ -812,7 +814,9 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         vec2 toBorder = outV / uPad;
         aura *= (1.0 - smoothstep(0.45, 0.92, toBorder.x)) * (1.0 - smoothstep(0.45, 0.92, toBorder.y));
         // A light in-card haze; the volumetric smoke comes from the 3D puffs around the layer.
-        float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA) * mix(1.0, 0.55, returnDust);
+        // Pictures and videos already fade softly into the room; a light haze in their edge colour there would
+        // read as a pale rim, so they keep only a trace of it (cut-outs keep their full aura).
+        float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA) * mix(1.0, 0.55, returnDust) * mix(0.3, 1.0, uHasAlpha);
         float inkA = ink * 0.7 * (0.4 + 0.6 * uSmokeBlend) * smokeIn * (1.0 - mediaA);
 
         // Clear at the front; blends away (lower opacity) as it travels back into the picture.
@@ -836,23 +840,18 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         }
         // Film light leak, part 2: soft colours drift slowly along the see-through band, lighting it like a
         // light leak on film (screen blend, so it only ever brightens). They come and go, never covering the
-        // whole edge at once. Each layer has its own two colours. Only a few sines: no texture reads.
+        // whole edge at once (no streaks or rays). Each layer has its own two colours. Only a few sines.
         if (leakBand > 0.002) {
           float lt = uTime * 0.16 + uSeed * 5.0;
           vec2 q = m * vec2(uAspect / max(uAspect, 1.0), 1.0);
           float wave = sin(q.x * 3.1 + lt * 1.3 + sin(q.y * 2.4 - lt) * 1.6) * 0.5 + 0.5;
           float wave2 = sin(q.y * 2.7 - lt * 0.9 + sin(q.x * 1.9 + lt * 0.7) * 1.4 + uSeed) * 0.5 + 0.5;
           float cover = smoothstep(0.55, 1.05, wave * 0.6 + wave2 * 0.55);
-          // Faint vertical streaks inside the leak, as on burnt film.
-          float streak = pow(0.5 + 0.5 * sin(q.x * 38.0 + uSeed * 11.0 + sin(lt * 0.5) * 2.0), 14.0);
           vec3 lc = mix(uLeakA, uLeakB, smoothstep(0.2, 0.8, wave2));
-          lc = mix(lc, vec3(1.0, 0.9, 0.74), smoothstep(0.75, 1.0, cover) * 0.4); // warm-white hot core
-          float leakAmt = leakBand * (cover + streak * 0.3 * cover) * 0.7 * smoothstep(0.08, 0.3, uProgress);
-          col = 1.0 - (1.0 - col) * (1.0 - clamp(lc * leakAmt * 1.25, 0.0, 1.0));
-          // Where the band has gone see-through, the light itself still shows.
-          float leakA = leakAmt * 0.45 * inRect * reveal * cardRemain * exitFade * uVisibility * depthFade;
-          col = (col * alpha + lc * leakA * (1.0 - alpha)) / max(alpha + leakA * (1.0 - alpha), 0.0001);
-          alpha = alpha + leakA * (1.0 - alpha);
+          float leakAmt = leakBand * cover * 0.75 * smoothstep(0.08, 0.3, uProgress);
+          // Only a soft tint of the picture's own pixels inside the fade: no light is added where the picture is
+          // already see-through, so there is never a glowing rim or edge line.
+          col = mix(col, 1.0 - (1.0 - col) * (1.0 - clamp(lc * 0.9, 0.0, 1.0)), clamp(leakAmt, 0.0, 1.0) * 0.6);
         }
         // Colour glow: soft light in the layer's own colours blooms at random places and random moments
         // (two independent rhythms, only some cycles light up), spilling a little past the edges.
@@ -1103,8 +1102,9 @@ export function createScreenLeakMaterial(): THREE.ShaderMaterial {
       uTan: { value: new THREE.Vector2(0.4, 0.4) }, // tan of half the view angle, across and up
       uCamRot: { value: new THREE.Matrix3() }, // camera turn (view space to world)
       uArtDir: { value: new THREE.Vector3(0, 0, -1) }, // from the camera to the picture, world space
-      uColA: { value: new THREE.Color(1, 0.42, 0.1) },
-      uColB: { value: new THREE.Color(0.55, 0.2, 0.95) },
+      // Film light-leak colours only (amber, red, magenta, violet, teal): each light cloud has its own.
+      uFilm: { value: [new THREE.Color(1.0, 0.5, 0.12), new THREE.Color(0.95, 0.2, 0.12), new THREE.Color(0.9, 0.22, 0.6),
+        new THREE.Color(0.5, 0.24, 0.95), new THREE.Color(0.15, 0.62, 0.75)] },
     },
     vertexShader: /* glsl */ `
       uniform vec2 uTan;
@@ -1120,42 +1120,43 @@ export function createScreenLeakMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       uniform float uAmount;
       uniform vec3 uArtDir;
-      uniform vec3 uColA;
-      uniform vec3 uColB;
+      uniform vec3 uFilm[5];
       varying vec3 vRay;
 
       void main() {
         vec3 d = normalize(vRay);
         // Angle away from the picture: clear on it, glowing round it, gone behind the viewer.
         float a = acos(clamp(dot(d, uArtDir), -1.0, 1.0));
-        float ring = smoothstep(0.1, 0.42, a) * (1.0 - smoothstep(1.05, 1.75, a));
+        float ring = smoothstep(0.1, 0.42, a) * (1.0 - smoothstep(1.2, 1.85, a));
         if (ring < 0.004 || uAmount < 0.004) discard;
-        // Position round the picture (0..2pi), so the glows have fixed places in the room.
+        // Five soft clouds of coloured light drift through the space round the picture, each on its own slow,
+        // wandering path (like the flying particles): out and back from the picture, round it, swelling
+        // and fading on their own rhythms. No rays, streaks or fixed pattern.
         vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), uArtDir) + vec3(1e-4, 0.0, 0.0));
         vec3 up = cross(uArtDir, side);
-        float phi = atan(dot(d, up), dot(d, side));
         float t = uTime;
         float light = 0.0;
-        float mixB = 0.0;
-        for (int i = 0; i < 3; i++) {
+        vec3 colSum = vec3(0.0);
+        for (int i = 0; i < 5; i++) {
           float fi = float(i);
-          // Each glow drifts slowly round the picture and swells and fades on its own rhythm.
-          float c = fi * 2.094 + t * (0.035 + 0.02 * fi) + sin(t * 0.07 + fi) * 0.6;
-          float dp = abs(mod(phi - c + 3.14159, 6.28318) - 3.14159);
-          float width = 0.55 + 0.2 * sin(t * 0.21 + fi * 2.1);
-          float g = exp(-dp * dp / (width * width));
-          g *= 0.45 + 0.55 * (0.5 + 0.5 * sin(t * (0.17 + 0.05 * fi) + fi * 1.7));
+          float h = fract(sin(fi * 12.9898 + 4.1) * 43758.5453);
+          // Wanders at random round the room: out and back, round and round, at its own uneven pace.
+          float away = 0.65 + 0.42 * sin(t * (0.045 + 0.02 * h) + fi * 1.9) + 0.16 * sin(t * (0.1 + 0.03 * fi) + h * 6.0);
+          float aroundA = fi * 1.2566 + t * (0.035 + 0.03 * h) * (h > 0.5 ? 1.0 : -1.0)
+            + 1.1 * sin(t * (0.04 + 0.015 * fi) + fi * 2.7) + 0.5 * sin(t * 0.09 + h * 11.0);
+          vec3 cdir = cos(away) * uArtDir + sin(away) * (cos(aroundA) * side + sin(aroundA) * up);
+          float r = 0.38 + 0.14 * sin(t * 0.13 + fi * 2.2); // large and very soft
+          float g = exp(-(1.0 - dot(d, cdir)) * 2.0 / (r * r));
+          float breathe = 0.5 + 0.5 * sin(t * (0.09 + 0.05 * h) + fi * 2.4);
+          g *= breathe * breathe;
           light += g;
-          mixB += g * (0.5 + 0.5 * sin(fi * 2.3 + t * 0.09));
+          // Its film colour drifts slowly towards another film colour and back.
+          colSum += g * mix(uFilm[i], uFilm[4 - i], 0.5 + 0.5 * sin(t * (0.03 + 0.01 * fi) + h * 9.0));
         }
-        mixB /= max(light, 0.0001);
-        // Faint vertical streaks, as on burnt film, fixed to the room's directions.
-        float yaw = atan(d.x, -d.z);
-        float bars = smoothstep(0.6, 1.0, sin(yaw * 26.0 + sin(t * 0.13) * 2.0) * 0.5 + 0.5) * (0.5 + 0.5 * sin(t * 0.4));
-        light = (light + bars * 0.25) * ring;
-        vec3 col = mix(uColA, uColB, mixB);
+        vec3 col = colSum / max(light, 0.0001);
+        light *= ring;
         // Like a real film burn: where the light is strongest its core runs to a warm white.
-        col = mix(col, vec3(1.0, 0.9, 0.74), smoothstep(0.55, 1.3, light) * 0.55);
+        col = mix(col, vec3(1.0, 0.9, 0.74), smoothstep(0.6, 1.4, light) * 0.3);
         float alpha = clamp(light, 0.0, 1.0) * uAmount;
         if (alpha < 0.003) discard;
         gl_FragColor = vec4(col, alpha);

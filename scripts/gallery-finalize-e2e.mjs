@@ -267,9 +267,9 @@ try {
   const leakBox = (label) => page.evaluate((text) => [...document.querySelectorAll('.lpv-check')]
     .find((el) => el.textContent === text)?.querySelector('input')?.checked, label);
   assert.equal(await leakBox('Light leaks on layer edges'), true);
-  assert.equal(await leakBox('Light leak on screen edges'), true);
-  await page.evaluate(() => [...document.querySelectorAll('.lpv-check')].find((el) => el.textContent === 'Light leak on screen edges').querySelector('input').click());
-  assert.equal(await leakBox('Light leak on screen edges'), false);
+  assert.equal(await leakBox('Coloured light in the room'), true);
+  await page.evaluate(() => [...document.querySelectorAll('.lpv-check')].find((el) => el.textContent === 'Coloured light in the room').querySelector('input').click());
+  assert.equal(await leakBox('Coloured light in the room'), false);
   await page.$eval('.lpv-decor', (el) => { el.open = true; });
   const decorCount = () => page.$eval('[data-decor-count]', (el) => Number(el.dataset.decorCount));
   await input('Add a framed picture to the room', 'public/demo/photo/picture.jpg');

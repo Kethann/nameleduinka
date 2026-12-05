@@ -325,12 +325,21 @@ export function createGalleryVfx(
   /** Camera view lost the picture with no gyroscope: hold the last real pose until the user drags. */
   let heldPose = false;
   let messageFocused = false;
+  /** Hand view: when the viewer let go of a drag (0 = not since), and how far the soft return has come. */
+  let dragEndAt = 0;
+  const orbitPos = new THREE.Vector3();
+  const orbitLook = new THREE.Vector3();
+  let returnBlend = 1;
   const onControlsStart = () => {
     userDragging = true;
+    dragEndAt = 0;
+    returnBlend = 0;
     heldPose = false;
     messageFocused = false;
   };
+  const onControlsEnd = () => { dragEndAt = performance.now(); };
   controls.addEventListener('start', onControlsStart);
+  controls.addEventListener('end', onControlsEnd);
 
   // Lights
   const HEMI_BASE = new THREE.Color(0xfff6ea);
@@ -929,7 +938,7 @@ export function createGalleryVfx(
   scene.add(mediaQueue.group, mediaQueue.overlay);
 
   // Room particles: drift around the room in real depth, gather on the layers, settle into the picture.
-  const roomParticles = new RoomParticles(LOW_TIER ? 1400 : 4200);
+  const roomParticles = new RoomParticles(LOW_TIER ? 1800 : 5600);
   scene.add(roomParticles.points);
   const particleFrames: LayerFrame[] = [];
   const particlePalette = Array.from({ length: 6 }, () => new THREE.Color());
@@ -1058,6 +1067,7 @@ export function createGalleryVfx(
   let poseSeqSeen = 0;
   let lastPoseFilterAt = 0;
   let poseLock = 0; // 0 -> 1 while the first lock glides in
+  let anchorLocked = false; // Camera view: the settled first lock holds until the animation completes
   const posePos = new THREE.Vector3();
   const poseQuat = new THREE.Quaternion();
   const canvasCenterWorld = new THREE.Vector3();
@@ -1195,13 +1205,13 @@ export function createGalleryVfx(
 
     // Advance timeline with Manual Hold at t = 0.50 when autoReturn is OFF
     if (playing && !holding) {
-      const prevT = progress;
       progress += (dt * settings.timelineSpeed) / CYCLE_DURATION;
 
-      if (!settings.autoReturn && prevT < 0.50 && progress >= 0.50) {
-        progress = 0.50;
-        holding = true;
-      } else if (progress >= 1.0) {
+      // No halfway stop: the animation always plays through (it used to hold at 50% when Loop was off,
+      // which looked like a sudden pause until Play was pressed).
+      if (progress >= 1.0) {
+        // The animation is complete: Camera view may now lock onto a newly found picture.
+        anchorLocked = false;
         if (settings.autoReturn) {
           progress -= 1.0;
         } else {
@@ -1371,10 +1381,7 @@ export function createGalleryVfx(
       const lu = screenLeakMat.uniforms;
       lu.uTime!.value = leakClock + 17;
       // Present all the way through, a little stronger while the layers fly.
-      lu.uAmount!.value = 0.55 * (0.45 + 0.55 * queueVis);
-      const follow = 1 - Math.exp(-dt * 1.2);
-      (lu.uColA!.value as THREE.Color).lerp(mediaQueue.frontLeak[0], follow);
-      (lu.uColB!.value as THREE.Color).lerp(mediaQueue.frontLeak[1], follow);
+      lu.uAmount!.value = 0.385 * (0.45 + 0.55 * queueVis);
     }
 
     // Room particles: keep drifting (slowly while paused), so looking around always shows depth.
@@ -1385,8 +1392,8 @@ export function createGalleryVfx(
     } else {
       // Around the real picture and out towards the phone, so the air between them is full.
       const a = artworkGroup.position;
-      particleBoxMin.set(a.x - 4.6, a.y - 3.0, a.z - 1.2);
-      particleBoxMax.set(a.x + 4.6, a.y + 3.4, a.z + Math.max(3.6, camera.position.distanceTo(a) + 2.0));
+      particleBoxMin.set(a.x - 6.0, a.y - 3.6, a.z - 1.6);
+      particleBoxMax.set(a.x + 6.0, a.y + 4.2, a.z + Math.max(4.2, camera.position.distanceTo(a) + 2.6));
     }
     roomParticles.setBox(particleBoxMin, particleBoxMax, artworkGroup.position);
     const heroNow = mediaQueue.getHeroTint();
@@ -1422,9 +1429,19 @@ export function createGalleryVfx(
     roomParticles.update(dt, particleClock, particleAmount, mediaQueue.layerFrames(particleFrames), drawSize.y, Math.min(glPoint, drawSize.y * 0.3));
 
     // Camera presets & Cinematic Auto-Camera
+    // Hand view: a few seconds after the viewer lets go, the view glides softly back to the picture
+    // (never a jump: the return speeds ramp up from zero). Grabbing again stops it at once.
+    if (viewMode === 'hand' && userDragging && !messageFocused && dragEndAt && now - dragEndAt > 3000) {
+      userDragging = false;
+      dragEndAt = 0;
+      returnBlend = 0;
+    }
+    if (!userDragging && returnBlend < 1) returnBlend = Math.min(1, returnBlend + dt / 2.5);
+    const returnEase = returnBlend * returnBlend * (3 - 2 * returnBlend);
     if (camTargetPos && camTargetLook) {
-      camera.position.lerp(camTargetPos, Math.min(1, dt * 5));
-      controls.target.lerp(camTargetLook, Math.min(1, dt * 5));
+      // Preset and Replay moves ease in and out instead of rushing.
+      camera.position.lerp(camTargetPos, 1 - Math.exp(-dt * 2.6));
+      controls.target.lerp(camTargetLook, 1 - Math.exp(-dt * 2.6));
       if (camera.position.distanceTo(camTargetPos) < 0.03) {
         camTargetPos = null;
         camTargetLook = null;
@@ -1435,8 +1452,13 @@ export function createGalleryVfx(
       const desiredX = Math.sin(orbitT) * 1.45;
       const desiredY = 0.28 + Math.sin(orbitT * 0.7) * 0.22;
       const desiredZ = 4.95 + Math.cos(orbitT * 0.5) * 0.35;
-      camera.position.lerp(new THREE.Vector3(desiredX, desiredY, desiredZ), Math.min(1, dt * 1.2));
-      controls.target.lerp(new THREE.Vector3(0, 0.25, 0.55), Math.min(1, dt * 1.5));
+      camera.position.lerp(orbitPos.set(desiredX, desiredY, desiredZ), (1 - Math.exp(-dt * 1.2)) * returnEase);
+      controls.target.lerp(orbitLook.set(0, 0.25, 0.55), (1 - Math.exp(-dt * 1.5)) * returnEase);
+    } else if (viewMode === 'hand' && !settings.cinematicCamera && !userDragging && returnBlend < 1 && playing && !holding) {
+      // No automatic camera: the soft return goes back to the experience's own starting view instead.
+      const preset = CAMERA_PRESETS[settings.cameraPreset];
+      camera.position.lerp(orbitPos.set(...preset.pos), (1 - Math.exp(-dt * 1.4)) * returnEase);
+      controls.target.lerp(orbitLook.set(...preset.target), (1 - Math.exp(-dt * 1.4)) * returnEase);
     }
 
     // Camera mode, best first:
@@ -1445,16 +1467,24 @@ export function createGalleryVfx(
     // 3. neither: touch drag.
     updateFov();
     let tracked = false;
-    if (viewMode === 'camera' && posterWorld && posterDims && now - posterAt < 450) {
+    // Once the first lock has fully settled, that place is the anchor until the animation completes: the
+    // view then follows only the phone's turning (gyroscope) and ignores new tracker readings (no chasing,
+    // shaking or jumping mid-animation). When the animation completes, or on Replay, a matched picture can
+    // lock it again.
+    if (viewMode === 'camera' && !anchorLocked && posterWorld && posterDims && now - posterAt < 450) {
       canvasCenterWorld.copy(artworkGroup.position);
       if (cameraFromPoster(posterWorld, posterDims, canvasCenterWorld, CANVAS_W * artworkGroup.scale.x, posePos, poseQuat)) {
         tracked = true;
         heldPose = true;
         if (poseLock === 0) { posFilter.reset(); lastPoseFilterAt = 0; poseSeqSeen = -1; }
-        poseLock = Math.min(1, poseLock + dt / 0.45);
-        // Glide in, then keep a small continuous smoothing pass. Do not snap to a
-        // newly estimated pose after locking: that is the visible shake on a still phone.
-        const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(4, 14, poseLock));
+        poseLock = Math.min(1, poseLock + dt / 1.1);
+        // Settled: hold this anchor (only with a gyroscope to keep turning with the phone, else keep tracking).
+        if (poseLock >= 1 && sensorQ && now - lastSensorAt < 300 && pictureMap && playing && progress < 0.98) anchorLocked = true;
+        // Glide in gently over about a second (eased, so finding the picture never feels like a snap), then
+        // keep a small continuous smoothing pass. Do not snap to a newly estimated pose after locking: that
+        // is the visible shake on a still phone.
+        const lockEase = poseLock * poseLock * (3 - 2 * poseLock);
+        const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(2, 14, lockEase));
         if (poseSeq !== poseSeqSeen) {
           const poseDt = lastPoseFilterAt ? Math.min(0.2, Math.max(0.008, (now - lastPoseFilterAt) / 1000)) : 1 / 30;
           posFilter.filter(posePos, poseDt, steadyPos);
@@ -1465,7 +1495,7 @@ export function createGalleryVfx(
         // real moves quickly. Measured relative to the distance to the picture, so it works near and far.
         const viewDist = Math.max(0.3, camera.position.distanceTo(canvasCenterWorld));
         const posErr = camera.position.distanceTo(steadyPos) / viewDist;
-        const posRate = poseLock < 1 ? THREE.MathUtils.lerp(4, 14, poseLock)
+        const posRate = poseLock < 1 ? THREE.MathUtils.lerp(2, 14, lockEase)
           : THREE.MathUtils.lerp(1.4, 13, THREE.MathUtils.smoothstep(posErr, 0.004, 0.05));
         camera.position.lerp(steadyPos, 1 - Math.exp(-dt * posRate));
         if (sensorQ && now - lastSensorAt < 300) {
@@ -1474,7 +1504,7 @@ export function createGalleryVfx(
           poseMap(poseQuat, sensorQ, mapSample);
           if (!pictureMap) pictureMap = mapSample.clone();
           // Learn the link slowly when the sample only differs by tracker noise; faster when it really moved.
-          else pictureMap.slerp(mapSample, poseLock < 1 ? 0.35
+          else pictureMap.slerp(mapSample, poseLock < 1 ? 1 - Math.exp(-dt * THREE.MathUtils.lerp(2.5, 8, lockEase))
             : 1 - Math.exp(-dt * THREE.MathUtils.lerp(0.8, 5, THREE.MathUtils.smoothstep(pictureMap.angleTo(mapSample), 0.006, 0.05))));
           sensorTarget.copy(pictureMap).multiply(sensorQ);
           camera.quaternion.slerp(poseLock < 1 ? poseQuat : sensorTarget, follow);
@@ -1482,7 +1512,7 @@ export function createGalleryVfx(
           sensorMap = pictureMap;
         } else {
           // No gyroscope: the same adaptive calm for turning (sub-degree jitter is followed slowly).
-          const rotRate = poseLock < 1 ? THREE.MathUtils.lerp(4, 14, poseLock)
+          const rotRate = poseLock < 1 ? THREE.MathUtils.lerp(2, 14, lockEase)
             : THREE.MathUtils.lerp(1.4, 12, THREE.MathUtils.smoothstep(camera.quaternion.angleTo(poseQuat), 0.004, 0.05));
           camera.quaternion.slerp(poseQuat, 1 - Math.exp(-dt * rotRate));
         }
@@ -1490,7 +1520,7 @@ export function createGalleryVfx(
         container.dataset.motionTracking = 'picture';
       }
     }
-    if (!tracked) poseLock = 0;
+    if (!tracked && !anchorLocked) poseLock = 0;
     const sensing = !tracked && viewMode === 'camera' && !!sensorQ && now - lastSensorAt < 1000 && !camTargetPos;
     if (tracked) {
       // The tracker drives the camera.
@@ -1500,7 +1530,8 @@ export function createGalleryVfx(
         sensorMap = pictureMap ? pictureMap.clone() : levelMap(camera.quaternion, sensorQ);
         controls.enabled = false;
       }
-      container.dataset.motionTracking = 'gyro';
+      // Anchored: held at the picture's settled place for the rest of the animation, turning with the phone.
+      container.dataset.motionTracking = anchorLocked ? 'anchored' : 'gyro';
       // Pure rotation, applied in the phone's own frame: the content stays put whatever way the picture lies.
       sensorTarget.copy(sensorMap).multiply(sensorQ);
       camera.quaternion.slerp(sensorTarget, 1 - Math.exp(-dt * 30));
@@ -1589,7 +1620,7 @@ export function createGalleryVfx(
       applyRoomVisibility();
       container.dataset.viewMode = mode;
       if (sensorMap) stopSensing();
-      posterWorld = null; poseLock = 0; heldPose = false; pictureMap = null;
+      posterWorld = null; poseLock = 0; heldPose = false; pictureMap = null; anchorLocked = false;
       liveFov = 0; updateFov();
       // Start the live overlay front-on; touch drag remains available in both modes.
       if (!hand) {
@@ -1759,6 +1790,7 @@ export function createGalleryVfx(
     replay() {
       progress = 0;
       holding = false;
+      anchorLocked = false;
       playing = true;
       mediaQueue.setPlaying(true);
       mediaQueue.restart();
@@ -1777,7 +1809,7 @@ export function createGalleryVfx(
 
     seek(p: number) {
       progress = THREE.MathUtils.clamp(p, 0, 1);
-      holding = !settings.autoReturn && Math.abs(progress - 0.5) < 0.008;
+      holding = false;
     },
 
     triggerReturnPaint() {
@@ -1810,6 +1842,7 @@ export function createGalleryVfx(
       window.removeEventListener('resize', onResize);
       resizeObserver?.disconnect();
       controls.removeEventListener('start', onControlsStart);
+      controls.removeEventListener('end', onControlsEnd);
       controls.dispose();
 
       mediaQueue.dispose();

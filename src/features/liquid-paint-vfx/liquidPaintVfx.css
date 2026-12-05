@@ -1555,3 +1555,8 @@
 .lpv-video-sheet .lpv-chip { flex: 1 1 0; min-height: 40px; padding: 0 10px; border-radius: 999px; background: #26252c; border: 1px solid rgba(255, 255, 255, 0.1); color: #d8d6de; font: inherit; font-size: 13px; }
 .lpv-video-sheet .lpv-chip[aria-pressed='true'] { background: #3a3550; border-color: rgba(155, 123, 255, 0.7); color: #fff; }
 .lpv-video-sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Look step: three short groups (Effects, Playback, Room) instead of one long list. */
+.lpv-director .lpv-look-group { display: grid; gap: 6px; padding: 10px 0 12px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.lpv-director .lpv-look-group:first-of-type { border-top: 0; padding-top: 2px; }
+.lpv-director .lpv-look-title { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(225, 212, 255, 0.6); }
