@@ -79,6 +79,7 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 - **Depth:** measured at Save only when the creator asks (`measureDepth: true`); tests skip it.
 - **touch-e2e:** now accepts the adaptive pixel ratio (255–450 px for 300 CSS px on low tier).
 - **Note:** a second agent (Codex) works in this same folder. Its commit a0f0979 swept in uncommitted work from this agent (edge particles on the real layer axes). Re-read files before editing.
+- **Released:** 57e7baf pushed (Kethan only); `arx` Worker version f9bdc4bb-7735-4e82-a8c3-a638c8fd8082; the deployment smoke test passed.
 - **Still to do (owner's asks):** a views count plus viewer devices, shown only in the creator (never to viewers). Layer drag-reorder is limited to one step. Particles spread further around in Camera view, with live colour from the layers. Layers fill the screen like a film frame. Camera zoom/framing control and an aspect-fit default.
 
 **Tracking, particle reformation and compatibility release (2026-12-05):**
