@@ -10,6 +10,7 @@ import { EditHistory } from '../../content/editHistory';
 import { finalizeGallery } from '../../content/finalizeGallery';
 import { removeFromOrder } from '../../content/layerOrder';
 import type { GalleryText, GalleryViewMode, RoomDecorKind } from '../../content/gallerySettings';
+import { DEFAULT_MEDIA_PLACEMENT } from '../../content/gallerySettings';
 import { newDecor } from '../../content/roomDecor';
 import { CameraScanOverlay } from './components/CameraScanOverlay';
 import { GalleryModeSwitch } from './components/GalleryModeSwitch';
@@ -17,6 +18,9 @@ import { WelcomeArtwork } from './components/WelcomeArtwork';
 import { useGalleryView } from './useGalleryView';
 import { TimelineHud } from './components/TimelineHud';
 import { useIdle } from './components/useIdle';
+import { VideoPartSheet, type VideoPartChoice } from './components/VideoPartSheet';
+import { extractFrames, frameTimes } from '../../content/videoFrames';
+import { recordView } from '../../content/viewStats';
 import { SliderField, VfxDirectorPanel } from './components/VfxDirectorPanel';
 import { createGalleryVfx, type GalleryVfxController } from './engine/createGalleryVfx';
 import { DEFAULT_VFX_SETTINGS, type PhotoFrame, type TextLayer, type VideoClip, type VfxHudState, type VfxSettings } from './types';
@@ -283,15 +287,23 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     [showToast],
   );
 
-  const handleAddVideos = useCallback(
-    async (files: FileList | File[]) => {
+  /** Videos waiting for the creator to choose their part (one sheet at a time). */
+  const [pendingVideos, setPendingVideos] = useState<{ file: File; url: string }[]>([]);
+  const handleAddVideos = useCallback((files: FileList | File[]) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith('video/'));
+    if (!list.length) return;
+    setPendingVideos((q) => [...q, ...list.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+  }, []);
+
+  const addVideoClips = useCallback(
+    async (files: FileList | File[], parts: { url?: string; duration?: number }[] = []) => {
       const list = Array.from(files).filter((f) => f.type.startsWith('video/'));
       if (list.length === 0) return;
-      const created: VideoClip[] = list.map((f) => ({
+      const created: VideoClip[] = list.map((f, i) => ({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         name: f.name,
-        url: URL.createObjectURL(f),
-        duration: 12,
+        url: parts[i]?.url ?? URL.createObjectURL(f),
+        duration: parts[i]?.duration || 12,
       }));
       const next = [...videoClipsRef.current, ...created];
       clearHistory();
@@ -349,6 +361,42 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     },
     [showToast],
   );
+
+  /** The creator chose a part of a video: add it as a video layer (playing only that part), as frame layers, or both. */
+  const confirmVideoPart = useCallback(async (choice: VideoPartChoice) => {
+    const item = pendingVideos[0];
+    if (!item) return;
+    setPendingVideos((q) => q.slice(1));
+    let urlUsed = false;
+    try {
+      if (choice.use !== 'frames') {
+        const index = videoClipsRef.current.length;
+        await addVideoClips([item.file], [{ url: item.url, duration: choice.duration }]);
+        urlUsed = true;
+        if (choice.start > 0 || choice.end > 0) {
+          const current = editState.current.settings.videoPlacements;
+          const values = Array.from({ length: index + 1 }, (_, i) => ({ ...(current[i] ?? DEFAULT_MEDIA_PLACEMENT) }));
+          values[index] = { ...values[index]!, start: choice.start, end: choice.end };
+          handleChangeSettings({ videoPlacements: values });
+        }
+      }
+      if (choice.use !== 'video') {
+        showToast('Splitting the video into frames…');
+        const times = frameTimes(choice.start, choice.end || choice.duration, choice.frames);
+        const frames = await extractFrames(item.url, item.file.name, times);
+        await handleAddPhotos(frames);
+        showToast(`Added ${frames.length} frame layer${frames.length > 1 ? 's' : ''} from the video`);
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'This video could not be added.');
+    } finally {
+      if (!urlUsed) URL.revokeObjectURL(item.url);
+    }
+  }, [pendingVideos, addVideoClips, handleAddPhotos, handleChangeSettings, showToast]);
+
+  const cancelVideoPart = useCallback(() => {
+    setPendingVideos((q) => { if (q[0]) URL.revokeObjectURL(q[0].url); return q.slice(1); });
+  }, []);
 
   const handleRemovePhoto = useCallback((id: string) => {
     removePlacement('photoPlacements', photoFramesRef.current.findIndex((p) => p.id === id));
@@ -484,6 +532,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     decorFramesRef.current = ready.decor; setDecorFrames(ready.decor);
     videoClipsRef.current = ready.clips; photoFramesRef.current = ready.photos;
     experienceRef.current?.release(); experienceRef.current = ready;
+    // Viewers only: one anonymous view for a published project (the creator's own previews never count).
+    // Only published (online) projects are counted: their media comes from /api/media/.
+    if (!creator && /\/api\/media\//.test(ready.poster.image)) recordView(ready.poster.id);
     setTracking(ready.tracking ?? null);
     setVideoClips(ready.clips); setPhotoFrames(ready.photos);
     textLayersRef.current = texts; setTextLayers(texts);
@@ -607,6 +658,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
 
       {toast && <div className="lpv-toast">{toast}</div>}
 
+      {creator && pendingVideos[0] && <VideoPartSheet key={pendingVideos[0].url} file={pendingVideos[0].file} url={pendingVideos[0].url}
+        remaining={12} onCancel={cancelVideoPart} onConfirm={(choice) => { void confirmVideoPart(choice); }} />}
+
       {scanning && (
         <CameraScanOverlay
           allowUpload
@@ -625,9 +679,17 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       {opened && <TimelineHud
         creator={creator}
         hud={hud}
-        onTogglePlay={() => controllerRef.current?.setPlaying(!(hud.playing && !hud.holding))}
+        onTogglePlay={() => {
+          // Read the engine's own state (the HUD copy can be 100 ms old) and show the new state at once,
+          // so the button never flips back and forth between ticks.
+          const controller = controllerRef.current;
+          if (!controller) return;
+          const next = !controller.isPlaying();
+          controller.setPlaying(next);
+          setHud((h) => ({ ...h, playing: next, holding: false }));
+        }}
         onSeek={(p) => controllerRef.current?.seek(p)}
-        onReplay={() => controllerRef.current?.replay()}
+        onReplay={() => { controllerRef.current?.replay(); setHud((h) => ({ ...h, playing: true, holding: false, progress: 0 })); }}
         onReturnPaint={() => controllerRef.current?.triggerReturnPaint()}
         onExtractPaint={() => controllerRef.current?.triggerExtractPaint()}
         onOpenScanner={openScanner}

@@ -88,19 +88,76 @@ export function VfxDirectorPanel({
     ...order.flatMap((key) => (byKey.has(key) ? [byKey.get(key)!] : [])),
   ];
   const commitOrder = (next: string[]) => { if (next.join() !== savedOrder.join()) onChangeSettings({ layerOrder: next }); };
-  const dragTo = (clientX: number, clientY: number) => {
-    const drag = dragging.current;
-    if (!drag) return;
-    const over = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>('[data-order-key]')?.dataset.orderKey;
-    const current = dragOrder ?? savedOrder;
-    if (!over || over === drag.key) return;
-    setDragOrder(moveItem(current, current.indexOf(drag.key), current.indexOf(over)));
-  };
-  const endDrag = () => {
-    if (!dragging.current) return;
-    dragging.current = null;
-    if (dragOrder) commitOrder(dragOrder);
-    setDragOrder(null);
+  // The drag is followed on the window, not with pointer capture: React moves the row in the page as
+  // it passes others, and moving a captured element drops the capture (the drag used to end after one step).
+  const dragOrderRef = useRef<string[] | null>(null);
+  const commitRef = useRef(commitOrder);
+  commitRef.current = commitOrder;
+  const startDrag = (key: string, pointer: number, list: HTMLElement | null) => {
+    const start = [...savedOrder];
+    dragging.current = { key, pointer };
+    dragOrderRef.current = start;
+    setDragOrder(start);
+    let lastY = 0;
+    let scrollRaf = 0;
+    // The panel that scrolls (whichever ancestor does on this screen size), so a drag can reach rows out of view.
+    let scroller: HTMLElement | null = list?.parentElement ?? null;
+    while (scroller && !(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement;
+    const place = (x: number, y: number) => {
+      const current = dragOrderRef.current;
+      if (!current) return;
+      const rowsNow = [...(list?.querySelectorAll<HTMLElement>('[data-order-key]') ?? [])];
+      // The row whose middle the finger has passed decides the new place, so a long drag moves many steps at once.
+      let target = current.indexOf(key);
+      for (const el of rowsNow) {
+        const k = el.dataset.orderKey!;
+        if (k === key) continue;
+        const r = el.getBoundingClientRect();
+        if (x < r.left - 40 || x > r.right + 40) continue;
+        const i = current.indexOf(k);
+        const from = current.indexOf(key);
+        if (i < from && y < r.top + r.height / 2) target = Math.min(target, i);
+        if (i > from && y > r.top + r.height / 2) target = Math.max(target, i);
+      }
+      const from = current.indexOf(key);
+      if (target !== from) {
+        const next = moveItem(current, from, target);
+        dragOrderRef.current = next;
+        setDragOrder(next);
+      }
+    };
+    const autoScroll = () => {
+      scrollRaf = 0;
+      if (!dragging.current || !scroller) return;
+      const r = scroller.getBoundingClientRect();
+      const edge = 48;
+      const dy = lastY < r.top + edge ? -(r.top + edge - lastY) : lastY > r.bottom - edge ? lastY - (r.bottom - edge) : 0;
+      if (!dy) return;
+      scroller.scrollTop += Math.max(-14, Math.min(14, dy * 0.3));
+      scrollRaf = requestAnimationFrame(autoScroll);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      e.preventDefault();
+      lastY = e.clientY;
+      place(e.clientX, e.clientY);
+      if (!scrollRaf) scrollRaf = requestAnimationFrame(autoScroll);
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== pointer) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      cancelAnimationFrame(scrollRaf);
+      const final = dragOrderRef.current;
+      dragging.current = null;
+      dragOrderRef.current = null;
+      if (final) commitRef.current(final);
+      setDragOrder(null);
+    };
+    window.addEventListener('pointermove', move, { passive: false });
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
   const layerCount = rows.length - 1;
   const selected = rows.find((row) => row.key === selectedKey);
@@ -153,10 +210,11 @@ export function VfxDirectorPanel({
   const stepRef: Record<Step, RefObject<HTMLElement | null>> = { picture: targetStepRef, layers: mediaStepRef, look: lookStepRef, save: saveStepRef };
   // Tabs never take focus on press (see onMouseDown), so the step keeps it.
   // If the browser was mid-layout (rotation, resize) the focus can be dropped, so check and retry briefly.
-  const revealStep = (element: HTMLElement | null, tries = 25) => {
+  const revealStep = (element: HTMLElement | null, until = performance.now() + 6000) => {
     if (!element?.isConnected) return;
-    // A slow phone can still be showing the old step or handling the tap: keep trying for about two seconds.
-    const retry = () => { if (tries > 0) window.setTimeout(() => revealStep(element, tries - 1), 80); };
+    // A slow phone (busy drawing the 3D scene) can still be showing the old step or handling the tap:
+    // keep trying for up to six seconds, by the clock rather than a count of tries.
+    const retry = () => { if (performance.now() < until) window.setTimeout(() => revealStep(element, until), 80); };
     if (element.hidden) { retry(); return; }
     element.focus({ preventScroll: true });
     element.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -308,9 +366,7 @@ export function VfxDirectorPanel({
                   className={`lpv-layer-row${row.kind === 'artwork' ? ' pinned' : ''}${row.key === selectedKey ? ' selected' : ''}${hidden ? ' hidden' : ''}${dragOrder && dragging.current?.key === row.key ? ' dragging' : ''}`}>
                   {row.kind !== 'artwork' && <button type="button" className="lpv-layer-drag" aria-label={`Move ${row.name}, position ${position + 1} of ${order.length}`}
                     title="Drag to change the order"
-                    onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); dragging.current = { key: row.key, pointer: e.pointerId }; setDragOrder([...savedOrder]); }}
-                    onPointerMove={(e) => { if (dragging.current?.pointer === e.pointerId) dragTo(e.clientX, e.clientY); }}
-                    onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}
+                    onPointerDown={(e) => { if (e.button > 0 || dragging.current) return; e.preventDefault(); startDrag(row.key, e.pointerId, e.currentTarget.closest('ul')); }}
                     onKeyDown={(e) => {
                       const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
                       if (!step) return;

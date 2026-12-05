@@ -7,13 +7,26 @@ export function perfTier(): PerfTier {
   const cores = nav.hardwareConcurrency ?? 4;
   const forced = new URLSearchParams(location.search).get('tier');
   if (forced === 'low' || forced === 'high') return forced;
+  // Safari hides the real hardware (no deviceMemory, and a small fixed core count), so every iPhone,
+  // even a Pro Max, used to count as a slow phone and got blurry pictures. Recent iPhones and iPads are fast:
+  // only small 2× screens (iPhone SE / 8 class) stay on the light settings. Slow frames still lower the
+  // sharpness step by step while playing (adaptive quality), so this is safe on older models too.
+  if (isIOS()) return iosIsSmallOld() ? 'low' : 'high';
   return mem <= 3 || cores <= 4 ? 'low' : 'high';
+}
+
+function iosIsSmallOld(): boolean {
+  const dpr = window.devicePixelRatio || 1;
+  const shortSide = Math.min(screen.width, screen.height);
+  const iPad = !/iPhone|iPod/.test(navigator.userAgent);
+  return !iPad && dpr < 2.5 && shortSide <= 375;
 }
 
 export const PARTICLE_BUDGET: Record<PerfTier, number> = { low: 600, high: 1800 };
 
 export function pixelRatio(tier: PerfTier = perfTier()): number {
-  return Math.min(window.devicePixelRatio || 1, tier === 'low' ? 1.5 : 2);
+  // Fast phones with 3× screens (recent iPhones, many Androids) get up to 2.5× for crisp pictures and text.
+  return Math.min(window.devicePixelRatio || 1, tier === 'low' ? 1.5 : 2.5);
 }
 
 export function isIOS(): boolean {

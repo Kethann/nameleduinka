@@ -59,6 +59,11 @@ try {
   await input('Upload artwork', 'public/content/ember-night/poster.png');
   await page.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Loaded artwork'));
   await input('Upload video clips', 'public/content/ember-night/video.mp4');
+  // Choose the part of the video: the sheet shows its real length, then Add keeps it as a video layer.
+  await page.waitForSelector('[role="dialog"][aria-label="Use this video"]');
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Video end"]')?.max) > 0.5);
+  await page.screenshot({ path: '.e2e/video-part-sheet.png' });
+  await page.click('.lpv-video-sheet-actions .primary');
   await page.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Added 1 video'));
   await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.targetVideoActive === 'true');
   await page.waitForFunction(() => window.testVideos.filter((video) => video.getAttribute('src')).length === 1 &&
@@ -173,6 +178,24 @@ try {
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
   await page.waitForFunction(() => document.querySelector('[data-order-key]')?.dataset.orderKey === 'text:0');
   assert.deepEqual(await order(), ['text:0', 'video:0', 'photo:0']);
+  // One drag moves a layer several places at once (it used to stop after one step).
+  const dragRow = async (key, toKey, below) => {
+    const handle = await page.$(`[data-order-key="${key}"] .lpv-layer-drag`);
+    await handle.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const from = await handle.boundingBox();
+    const to = await (await page.$(`[data-order-key="${toKey}"]`)).boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, to.y + to.height * (below ? 0.85 : 0.15), { steps: 14 });
+    await page.mouse.up();
+  };
+  await dragRow('text:0', 'photo:0', true);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-order-key]')].at(-1)?.dataset.orderKey === 'text:0');
+  assert.deepEqual(await order(), ['video:0', 'photo:0', 'text:0']);
+  await dragRow('text:0', 'video:0', false);
+  await page.waitForFunction(() => document.querySelector('[data-order-key]')?.dataset.orderKey === 'text:0');
+  assert.deepEqual(await order(), ['text:0', 'video:0', 'photo:0']);
+  console.log('PASS: one drag moves a layer two places down and back up');
   // One picker adds any picture or video as the right kind of layer; one click on × removes it again.
   await (await page.$('input[aria-label="Add photos or videos"]')).uploadFile(path.resolve('public/demo/photo/picture.jpg'));
   await page.waitForFunction(() => document.querySelector('[data-layer-key="photo:1"]'));

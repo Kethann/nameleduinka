@@ -34,7 +34,7 @@ export function TimelineHud({
         <button type="button" className="lpv-btn-action" onClick={onOpenScanner}><Icon name="scan" size={16} />Scan picture</button>
       </nav>
       <div className="lpv-viewer-playback" role="region" aria-label="Experience playback">
-        <button type="button" className="lpv-btn-sm" onClick={onTogglePlay}>
+        <button type="button" className="lpv-btn-sm lpv-play-toggle" onClick={onTogglePlay} aria-pressed={!(hud.playing && !hud.holding)}>
           <Icon name={hud.playing && !hud.holding ? 'pause' : 'play'} size={16} />{hud.playing && !hud.holding ? 'Pause' : 'Play'}
         </button>
         <button type="button" className="lpv-btn-sm" onClick={onReplay}><Icon name="replay" size={16} />Replay</button>

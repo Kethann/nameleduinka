@@ -11,6 +11,9 @@ export const mediaPlacementSchema = z.object({
   echo: range(0, 1).default(0.6),
   /** How this layer appears (painted on in dry brush strokes by default): out of smoke, brush strokes, a soft fade, or rising up. */
   entrance: z.enum(['smoke', 'brush', 'fade', 'rise']).default('brush'),
+  /** Videos only: the part of the clip that plays, in seconds (end 0 = to the end). It loops within this part. */
+  start: z.number().finite().min(0).max(36000).default(0),
+  end: z.number().finite().min(0).max(36000).default(0),
 });
 export const LAYER_ENTRANCES = ['smoke', 'brush', 'fade', 'rise'] as const;
 export type LayerEntrance = typeof LAYER_ENTRANCES[number];

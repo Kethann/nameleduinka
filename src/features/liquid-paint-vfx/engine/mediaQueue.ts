@@ -165,6 +165,8 @@ export class MediaDepthQueue {
   private focus = new WeakMap<THREE.Texture, [FocusPoint, FocusPoint]>();
   private frameScale = 1;
   private frameSpread = 1;
+  /** Animation time for the echoes' slow drift (follows the paused clock). */
+  private echoClock = 0;
   private frameDepth = 1;
   private nearLimit = Infinity;
   private palette: PaletteSwatch[];
@@ -186,6 +188,7 @@ export class MediaDepthQueue {
   private heroStrength = 0;
 
   constructor(initialPalette: PaletteSwatch[], options: { lowTier?: boolean } = {}) {
+    if (typeof window !== 'undefined') window.addEventListener('pointerdown', this.allowSound, true);
     this.palette = initialPalette;
     this.lowTier = !!options.lowTier;
     this.slotCount = this.lowTier ? 4 : 6;
@@ -275,7 +278,7 @@ export class MediaDepthQueue {
   setPlaying(playing: boolean): void { this.playing = playing; this.syncPlayback(); }
   /** Rewind every clip to its first frame (Replay). */
   restart(): void {
-    for (const c of this.clips) { try { c.video.currentTime = 0; } catch { /* not seekable yet */ } }
+    this.clips.forEach((c, index) => { try { c.video.currentTime = this.trimOf(index, c.video)[0]; } catch { /* not seekable yet */ } });
     // Replay starts the flight itself from the beginning too, not only the videos.
     this.rebuildItems();
     this.syncPlayback();
@@ -533,14 +536,60 @@ export class MediaDepthQueue {
     return list[item.index] ?? DEFAULT_MEDIA_PLACEMENT;
   }
 
+  /** The part of a clip that plays (seconds): the creator's choice, kept inside the real length. */
+  private trimOf(index: number, video: HTMLVideoElement): [number, number] {
+    const p = this.videoPlacements[index];
+    const length = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+    const start = Math.min(p?.start ?? 0, Number.isFinite(length) ? Math.max(0, length - 0.1) : Infinity);
+    const end = p?.end && p.end > start + 0.1 ? Math.min(p.end, length) : length;
+    return [start, end];
+  }
+
+  /** Keep each video inside its chosen part: past the end it jumps back to the start (a seamless loop). */
+  private keepInTrim(): void {
+    this.clips.forEach((c, index) => {
+      const v = c.video;
+      const [start, end] = this.trimOf(index, v);
+      if (start <= 0 && !Number.isFinite(end)) return;
+      if (v.readyState < 1 || v.seeking) return;
+      if (v.currentTime < start - 0.25 || v.currentTime >= end - 0.03) {
+        try { v.currentTime = start; } catch { /* not seekable yet */ }
+      }
+    });
+  }
+
   private clipWanted(index: number): boolean {
     return this.playing && !this.suspended && this.videoPlacements[index]?.visible !== false && !this.offscreen.has(index);
   }
 
+  /** The phone refused sound: clips stay silent until the next tap allows it (no mute/unmute loop). */
+  private soundBlocked = false;
+  private readonly allowSound = () => { this.soundBlocked = false; };
+  private reconcileTimer = 0;
+
+  /**
+   * Make every clip match the timeline: playing when the experience plays, paused when it is paused.
+   * A phone can refuse play() (sound not yet allowed, data not ready); then it is tried again muted,
+   * and the regular check in update() keeps retrying, so a clip never stays frozen while Play shows.
+   */
   private syncPlayback(): void {
     this.clips.forEach((c, index) => {
-      if (this.clipWanted(index)) { if (c.video.paused) void c.video.play().catch(() => {}); }
-      else if (!c.video.paused) c.video.pause();
+      const v = c.video;
+      if (this.clipWanted(index)) {
+        if (!v.paused) return;
+        Promise.resolve(v.play()).catch((error: unknown) => {
+          // Sound not allowed yet: play silently rather than not at all.
+          if ((error as { name?: string })?.name === 'NotAllowedError' && !v.muted) {
+            this.soundBlocked = true;
+            v.muted = true;
+            return v.play().catch(() => undefined);
+          }
+          return undefined;
+        }).finally(() => {
+          // The answer can arrive after a Pause: honour the latest choice.
+          if (!this.clipWanted(index) && !v.paused) v.pause();
+        });
+      } else if (!v.paused) v.pause();
     });
   }
 
@@ -558,7 +607,7 @@ export class MediaDepthQueue {
       }
     }
     for (const c of this.clips) {
-      const hear = this.unmuteVideo && this.visibility > 0.15 && c === hero;
+      const hear = this.unmuteVideo && !this.soundBlocked && this.visibility > 0.15 && c === hero;
       c.video.muted = !hear;
       if (hear) c.video.volume = Math.min(1, fade * this.visibility);
     }
@@ -593,7 +642,12 @@ export class MediaDepthQueue {
 
   update(dt: number, elapsed: number, visibility: number, targetOnFrame = false, playing = true): void {
     if (this.playing !== playing) this.setPlaying(playing);
+    // Twice a second, check the clips really follow Play/Pause (and retry any refused start).
+    this.keepInTrim();
+    this.reconcileTimer += dt;
+    if (this.reconcileTimer >= 0.5) { this.reconcileTimer = 0; this.syncPlayback(); }
     this.visibility = visibility;
+    this.echoClock = elapsed;
     if (targetOnFrame !== this.targetOnFrame) { this.targetOnFrame = targetOnFrame; this.rebuildItems(); }
 
     this.sampleTimer += dt;
@@ -627,15 +681,16 @@ export class MediaDepthQueue {
       // A compact cluster: layers overlap at different real depths, so orbiting shows true parallax.
       const zFront = Math.max(Z_BACK + 0.45, Math.min(THREE.MathUtils.lerp(1.4, 2.9, this.frameDepth), this.nearLimit));
       const lane = slot.segmentId * 2.39996 + 0.6; // golden-angle lanes never stack two layers
-      const radius = (0.22 + 0.78 * (1 - depthT)) * this.frameSpread;
-      const x = THREE.MathUtils.clamp(Math.cos(lane) * radius * 1.2 + Math.sin(elapsed * 0.27 + i * 1.9) * 0.07, -3.2, 3.2);
-      const y = THREE.MathUtils.clamp(0.24 + Math.sin(lane) * radius * 0.5 + Math.cos(elapsed * 0.23 + i * 1.5) * 0.05, -0.85, 1.45);
+      // Close together like a film collage: layers overlap and melt into each other, no empty gaps between them.
+      const radius = (0.12 + 0.46 * (1 - depthT)) * this.frameSpread;
+      const x = THREE.MathUtils.clamp(Math.cos(lane) * radius * 1.15 + Math.sin(elapsed * 0.27 + i * 1.9) * 0.05, -3.2, 3.2);
+      const y = THREE.MathUtils.clamp(0.24 + Math.sin(lane) * radius * 0.42 + Math.cos(elapsed * 0.23 + i * 1.5) * 0.04, -0.85, 1.45);
       const z = THREE.MathUtils.lerp(zFront, Z_BACK, depthT);
       // Black bars cut away: the layer takes the shape of the real picture.
       const cw = Math.max(0.3, item.crop.z - item.crop.x), ch = Math.max(0.3, item.crop.w - item.crop.y);
       const aspect = item.aspect * (cw / ch);
       const wideFit = Math.min(1, MAX_WIDE / aspect);
-      const height = THREE.MathUtils.lerp(1.5, 0.72, Math.pow(depthT, 0.85)) * this.frameScale * wideFit;
+      const height = THREE.MathUtils.lerp(1.75, 0.95, Math.pow(depthT, 0.85)) * this.frameScale * wideFit;
       const placed = placeMedia({ x, y, z, scale: height }, placement);
       const span = 1 + 2 * LAYER_PAD;
       const width = placed.width * aspect;
@@ -684,7 +739,8 @@ export class MediaDepthQueue {
       su.uProgress!.value = p;
       su.uVisibility!.value = visibility;
       // Lighter puffs than before: the room particles now carry much of the smoky edge.
-      su.uAmount!.value = this.smokeBlend * 0.4;
+      // Light smoke: the moving particles carry the edge now; the smoke only softens it.
+      su.uAmount!.value = this.smokeBlend * 0.24;
       su.uSeed!.value = hash(slot.segmentId + this.sessionSeed + 3);
       slot.smoke.visible = this.smokeBlend > 0.02;
       slot.smoke.renderOrder = mesh.renderOrder;
@@ -796,8 +852,15 @@ export class MediaDepthQueue {
       const n = k + 1;
       // Evenly spaced through the gap; the last copy stops just short of the next layer.
       const t = (n / (count + 1)) * emerge;
-      echo.position.set(0, 0, echoTarget.z * t - 0.004 * n);
-      echo.scale.set(THREE.MathUtils.lerp(1, sx, t), THREE.MathUtils.lerp(1, sy, t), 1);
+      // Spread like a film-title collage: each copy drifts a little to alternating sides as it goes back
+      // (in the layer's own units, so it scales with the layer), breathing slowly, never a hard duplicate card.
+      const side = (n % 2 ? 1 : -1) * (0.02 + 0.014 * n) * emerge;
+      const drift = Math.sin(this.echoClock * 0.5 + n * 1.7 + slot.segmentId) * 0.008;
+      echo.position.set(side + drift, (n % 2 ? -0.5 : 0.5) * 0.012 * n * emerge, echoTarget.z * t - 0.004 * n);
+      // Each copy further back is a little larger, so the ghosts show around the layer in depth (a 3D
+      // echo trail you can see from the front), not hidden exactly behind it.
+      const grow = 1 + 0.2 * n * emerge;
+      echo.scale.set(THREE.MathUtils.lerp(1, sx, t) * grow, THREE.MathUtils.lerp(1, sy, t) * grow, 1);
       // Drawn in true depth order between the two layers, so the see-through blending stays right.
       echo.renderOrder = THREE.MathUtils.lerp(mesh.renderOrder, orderBehind, t) - 0.01 * n;
       echo.visible = emerge > 0.01;
@@ -814,6 +877,7 @@ export class MediaDepthQueue {
   }
 
   dispose(): void {
+    if (typeof window !== 'undefined') window.removeEventListener('pointerdown', this.allowSound, true);
     this.clearVideoElements();
     for (const r of [...this.photos, ...this.texts, ...this.demos]) r.texture.dispose();
     this.photos = []; this.texts = []; this.demos = [];

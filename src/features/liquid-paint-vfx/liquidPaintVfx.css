@@ -1479,9 +1479,13 @@
 .lpv-mode-switch button[aria-pressed='false'] { background: #26252c; color: #d8d6de; border-color: rgba(255, 255, 255, 0.08); }
 .lpv-playback-bar .lpv-btn-action, .lpv-viewer-playback .lpv-btn-action { background: #3a3550; border: 1px solid rgba(155, 123, 255, 0.6); color: #fff; box-shadow: none; }
 .lpv-playback-bar .lpv-btn-icon, .lpv-viewer-playback .lpv-btn-icon { background: #26252c; border: 1px solid rgba(255, 255, 255, 0.1); color: #ecebf0; }
-.lpv-idle .lpv-mode-switch { scale: 0.78; opacity: 0.72; transform-origin: 0 100%; } /* centred with translateX(-50%): origin 0 keeps it centred */
-.lpv-idle :is(.lpv-playback-bar, .lpv-viewer-playback) { scale: 0.82; opacity: 0.72; transform-origin: 0 100%; }
+/* The origin is set at all times: set only while idle, it snapped back on wake before the scale eased, a visible jump. */
+.lpv-mode-switch { transform-origin: 0 100%; } /* centred with translateX(-50%): origin 0 keeps it centred */
+.lpv-idle .lpv-mode-switch { scale: 0.78; opacity: 0.72; }
+/* Play/Pause never changes size: it only fades while untouched, so the button never moves under a finger or flickers. */
+.lpv-idle :is(.lpv-playback-bar, .lpv-viewer-playback) { opacity: 0.72; }
 .lpv-idle .lpv-viewer-nav { scale: 0.82; opacity: 0.72; }
+.lpv-viewer-playback .lpv-play-toggle { min-width: 92px; justify-content: center; }
 @media (prefers-reduced-motion: reduce) { .lpv-mode-switch, .lpv-playback-bar, .lpv-viewer-playback, .lpv-viewer-nav { transition: none; } }
 .lpv-add-row.lpv-add-row-simple { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .lpv-add-row-simple button { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 600; }
@@ -1521,3 +1525,33 @@
 .lpv-sound-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .lpv-sound-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.82rem; }
 .lpv-sound-row .lpv-chip { flex: 0 0 auto; }
+
+/* Creator-only views count in Publish online. */
+.lpv-views { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); }
+.lpv-views > b { font-size: 13px; }
+.lpv-views > b small { font-weight: 400; color: var(--vr-dim, #a9a6b4); }
+.lpv-views ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.lpv-views li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; font-size: 13px; }
+.lpv-views-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lpv-views-count { font-variant-numeric: tabular-nums; font-weight: 600; color: #fff; }
+.lpv-views li small { grid-column: 1 / -1; color: var(--vr-dim, #a9a6b4); overflow-wrap: anywhere; }
+
+/* Creator: choose the part of a video, as a video layer and/or frame layers. */
+.lpv-video-sheet-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 16px; background: rgba(8, 7, 12, 0.66); }
+.lpv-video-sheet { width: min(460px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; display: grid; gap: 12px; padding: 16px;
+  border-radius: 18px; background: rgba(29, 28, 34, 0.98); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 24px 60px -20px rgba(0, 0, 0, 0.8); color: #ecebf0; }
+.lpv-video-sheet-head { display: grid; gap: 2px; }
+.lpv-video-sheet-head small { color: #a9a6b4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lpv-video-sheet-preview { width: 100%; max-height: 38vh; border-radius: 12px; background: #000; object-fit: contain; }
+.lpv-video-part { display: grid; gap: 8px; font-size: 13px; }
+.lpv-video-part label, .lpv-video-frames { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; font-size: 13px; }
+.lpv-video-part input, .lpv-video-frames input { grid-column: 1 / -1; width: 100%; accent-color: #9b7bff; min-height: 32px; }
+.lpv-video-part output, .lpv-video-frames output { font-variant-numeric: tabular-nums; color: #fff; }
+.lpv-video-part > small, .lpv-video-frames small { grid-column: 1 / -1; color: #a9a6b4; }
+.lpv-video-track { position: relative; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); }
+.lpv-video-track-part { position: absolute; top: 0; bottom: 0; border-radius: 4px; background: #7b5cf0; }
+.lpv-video-track i { position: absolute; top: -3px; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: #fff; }
+.lpv-video-sheet .lpv-chip-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.lpv-video-sheet .lpv-chip { flex: 1 1 0; min-height: 40px; padding: 0 10px; border-radius: 999px; background: #26252c; border: 1px solid rgba(255, 255, 255, 0.1); color: #d8d6de; font: inherit; font-size: 13px; }
+.lpv-video-sheet .lpv-chip[aria-pressed='true'] { background: #3a3550; border-color: rgba(155, 123, 255, 0.7); color: #fff; }
+.lpv-video-sheet-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

@@ -88,6 +88,8 @@ try {
   await (await creator.$('input[aria-label="Upload artwork"]')).uploadFile(path.resolve('public/demo/photo/picture.jpg'));
   await creator.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Loaded artwork'));
   await (await creator.$('input[aria-label="Upload video clips"]')).uploadFile(path.resolve('public/demo/photo/motion.mp4'));
+  await creator.waitForSelector('[role="dialog"][aria-label="Use this video"]');
+  await creator.click('.lpv-video-sheet-actions .primary');
   await creator.waitForFunction(() => document.querySelector('.lpv-toast')?.textContent.includes('Added 1 video'));
   await creator.select('[aria-label="Default view mode"]', 'hand');
   await click(creator, 'Finalize experience');

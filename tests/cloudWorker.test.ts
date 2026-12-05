@@ -218,3 +218,42 @@ describe('cloud storage meter', () => {
     expect((await storage()).status).toBe(401);
   });
 });
+
+describe('views count', () => {
+  const view = (id: string, body: unknown, from = origin) => handle(new Request(`${origin}/api/views/${id}`, {
+    method: 'POST', body: JSON.stringify(body), headers: { Origin: from, 'Content-Type': 'application/json' } }), env);
+  const creatorViews = async () => (await (await handle(new Request(`${origin}/creator/api/views`), env)).json()) as { projects: { id: string; views: number; devices: Record<string, number>; systems: Record<string, number> }[] };
+
+  it('counts views of published projects by device and system, for the creator only', async () => {
+    expect((await handle(upload(), env)).status).toBe(201);
+    expect((await view('my-project', { device: 'phone', system: 'iOS' })).status).toBe(200);
+    expect((await view('my-project', { device: 'desktop', system: 'Windows' })).status).toBe(200);
+    expect((await view('my-project', { device: 'phone', system: 'Android' })).status).toBe(200);
+    const stats = (await creatorViews()).projects.find((p) => p.id === 'my-project')!;
+    expect(stats.views).toBe(3);
+    expect(stats.devices).toMatchObject({ phone: 2, desktop: 1, tablet: 0 });
+    expect(stats.systems).toMatchObject({ iOS: 1, Android: 1, Windows: 1 });
+    // Viewers never see the numbers: the public library has no views, and the stats need Access.
+    expect(JSON.stringify(await (await publicLibrary()).json())).not.toContain('"views"');
+    vi.mocked(creatorIdentity).mockResolvedValue(null);
+    expect((await handle(new Request(`${origin}/creator/api/views`), env)).status).toBe(401);
+  });
+
+  it('refuses unknown projects, bad notes, other websites and other methods', async () => {
+    expect((await view('nobody', { device: 'phone', system: 'iOS' })).status).toBe(404);
+    expect((await handle(upload(), env)).status).toBe(201);
+    expect((await view('my-project', { device: 'fridge', system: 'iOS' })).status).toBe(400);
+    expect((await view('my-project', { device: 'phone', system: 'iOS' }, 'https://evil.example')).status).toBe(403);
+    expect((await handle(new Request(`${origin}/api/views/my-project`), env)).status).toBe(405);
+    expect((await creatorViews()).projects[0]!.views).toBe(0);
+  });
+
+  it('removes the count with the project', async () => {
+    expect((await handle(upload(), env)).status).toBe(201);
+    await view('my-project', { device: 'tablet', system: 'iOS' });
+    expect(bucket.files.has('views/my-project.json')).toBe(true);
+    const revision = (await (await publicLibrary()).json() as { projects: { revision: string }[] }).projects[0]!.revision;
+    expect((await handle(new Request(`${origin}/creator/api/projects/my-project`, { method: 'DELETE', headers: { Origin: origin, 'If-Match': revision } }), env)).status).toBe(200);
+    expect(bucket.files.has('views/my-project.json')).toBe(false);
+  });
+});

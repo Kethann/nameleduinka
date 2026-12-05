@@ -2,6 +2,7 @@ import { decode } from '@msgpack/msgpack';
 import { parsePoster, resolveManifest, type Poster } from '../src/content/schema';
 import { CLOUD_CAPACITY, cloudMediaType, cloudPath, MAX_CLOUD_FILE, MAX_CLOUD_PROJECT, MAX_CLOUD_TARGET, posterPaths, type CloudStorage } from '../src/content/cloudContract';
 import { accessConfigured, creatorIdentity, type AccessConfig } from './access';
+import { addView, emptyViews, parseViewNote, type ProjectViews } from '../src/content/viewStats';
 
 // Narrow structural binding types keep the browser and Worker type environments separate.
 export interface StoredObject {
@@ -31,6 +32,42 @@ function publicPoster(p: Project, origin: string): Poster {
     `${origin}/api/media/${p.id}/${p.revision}/`).posters[0]!;
 }
 function summary(p: Project) { return { id: p.id, title: p.title, revision: p.revision, updatedAt: p.updatedAt }; }
+
+/** Views live beside the projects (not under projects/, so storage sums and clean-up never touch them). */
+const viewsKey = (id: string) => `views/${id}.json`;
+
+/** Count one anonymous view of a published project. Unknown projects are refused, so nothing else can be counted. */
+async function countView(request: Request, env: Env, id: string): Promise<Response> {
+  if (Number(request.headers.get('Content-Length') ?? 0) > 512) throw new Problem('Invalid view.');
+  let input: unknown;
+  try { input = JSON.parse((await request.text()).slice(0, 512)); } catch { throw new Problem('Invalid view.'); }
+  const note = parseViewNote(input);
+  if (!note) throw new Problem('Invalid view.');
+  if (!(await catalog(env)).data.projects.some((p) => p.id === id)) return reply({ error: 'Not found.' }, 404);
+  // Conditional writes: two viewers at the same moment both count.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const obj = await env.ARX_MEDIA.get(viewsKey(id));
+    let current: unknown = null;
+    if (obj) { try { current = await obj.json<unknown>(); } catch { current = null; } }
+    const next = addView(current, id, note, Date.now());
+    const saved = await env.ARX_MEDIA.put(viewsKey(id), JSON.stringify(next), {
+      onlyIf: obj ? { etagMatches: obj.etag } : { etagDoesNotMatch: '*' },
+      httpMetadata: { contentType: 'application/json' },
+    });
+    if (saved) return reply({ counted: true });
+  }
+  return reply({ counted: false }, 202);
+}
+
+/** The creator's totals for every published project (zero for ones nobody has opened yet). */
+async function readViews(env: Env): Promise<ProjectViews[]> {
+  const projects = (await catalog(env)).data.projects;
+  return Promise.all(projects.map(async (p) => {
+    const obj = await env.ARX_MEDIA.get(viewsKey(p.id));
+    if (!obj) return emptyViews(p.id);
+    try { return { ...(await obj.json<ProjectViews>()), id: p.id }; } catch { return emptyViews(p.id); }
+  }));
+}
 
 /** Reclaim abandoned uploads after one day. Only this dedicated project's namespace is touched. */
 async function cleanAbandoned(env: Env): Promise<void> {
@@ -204,6 +241,13 @@ export async function handle(request: Request, env: Env): Promise<Response> {
   try {
     const url = new URL(request.url), path = url.pathname;
     if (path.startsWith('/api/media/')) return await media(request, env, path);
+    const viewMatch = /^\/api\/views\/([a-z0-9][a-z0-9-]{0,63})$/.exec(path);
+    if (viewMatch) {
+      if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405);
+      // Only this website's own pages may count views.
+      if (request.headers.get('Origin') !== url.origin) return reply({ error: 'Cross-site request refused.' }, 403);
+      return await countView(request, env, viewMatch[1]!);
+    }
     if (path === '/api/library' && request.method === 'GET') {
       const projects = (await catalog(env)).data.projects;
       return reply({ version: 1, projects: projects.map((p) => ({ ...summary(p), poster: publicPoster(p, url.origin),
@@ -217,6 +261,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) return reply({ error: 'Cross-site request refused.' }, 403);
     if (path === '/creator/api/projects' && request.method === 'GET') return reply({ projects: (await catalog(env)).data.projects.map(summary) });
     if (path === '/creator/api/storage' && request.method === 'GET') return reply(await storage(env));
+    if (path === '/creator/api/views' && request.method === 'GET') return reply({ projects: await readViews(env) });
     const match = /^\/creator\/api\/projects\/([a-z0-9][a-z0-9-]{0,63})$/.exec(path);
     if (!match) return reply({ error: 'Not found.' }, 404);
     const id = match[1]!;
@@ -227,7 +272,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
       if (request.headers.get('If-Match') !== old.revision) throw new Problem('Refresh the online list before removing this project.', 409);
       await changeCatalog(env, id, old.revision, (data) => { data.projects = data.projects.filter((p) => p.id !== id); });
       // Remove discovery first. Failed physical cleanup cannot expose unpublished media.
-      await env.ARX_MEDIA.delete([...old.keys, ...(old.previous?.keys ?? [])]).catch(() => undefined);
+      await env.ARX_MEDIA.delete([...old.keys, ...(old.previous?.keys ?? []), viewsKey(id)]).catch(() => undefined);
       await cleanAbandoned(env).catch(() => undefined);
       return reply({ removed: id });
     }

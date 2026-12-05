@@ -179,12 +179,11 @@ describe('mixed layers', () => {
       const zs = [layer.position.z, ...echoes.map((e) => e.getWorldPosition(new THREE.Vector3()).z), behind.position.z].sort((a, b) => b - a);
       const steps = zs.slice(1).map((z, k) => zs[k]! - z);
       expect(Math.max(...steps)).toBeLessThan(gap / (echoes.length + 1) + 0.02);
-      // Echoes remain aligned with their own layer; sideways interpolation reads as duplicate cards.
+      // Echoes spread a little around their own layer (a film-title ghost), never a card-width slide.
       const last = echoes[echoes.length - 1]!.getWorldPosition(new THREE.Vector3());
       const source = layer.getWorldPosition(new THREE.Vector3());
-      // Allow the small parent-transform update delta, but never a card-width slide.
-      expect(Math.abs(last.x - source.x)).toBeLessThan(0.02);
-      expect(Math.abs(last.y - source.y)).toBeLessThan(0.02);
+      expect(Math.abs(last.x - source.x)).toBeLessThan(layer.scale.x * 0.1);
+      expect(Math.abs(last.y - source.y)).toBeLessThan(layer.scale.y * 0.08);
       checked++;
     }
     expect(checked).toBeGreaterThan(0);

@@ -597,13 +597,13 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
 
         // Smoke field: slow domain-warped noise drifting upward, unique per layer.
         vec2 sp = vUv * vec2(uAspect, 1.0) * 1.6;
-        vec2 flow = vec2(uSeed * 3.7, -uTime * 0.11);
+        vec2 flow = vec2(uSeed * 3.7 + sin(uTime * 0.21) * 0.3, -uTime * 0.24);
         #ifdef LOW_TIER
           float smoke = fbm4(sp * 2.2 + flow + vec2(uTime * 0.05, 0.0));
           vec2 warp = vec2(smoke, 1.0 - smoke);
         #else
           vec2 warp = vec2(fbm4(sp * 1.7 + flow), fbm4(sp * 1.7 - flow * 0.8 + vec2(5.2, uSeed)));
-          float smoke = fbm4(sp * 2.4 + warp * 1.5 + vec2(0.0, -uTime * 0.16));
+          float smoke = fbm4(sp * 2.4 + warp * 1.5 + vec2(uTime * 0.05, -uTime * 0.3));
         #endif
 
         // Entrance: smoke forms first, then the media sweeps in out of it. Exit fades both.
@@ -670,7 +670,11 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         vec4 tex = media(m);
         tex.rgb = mix(tex.rgb, vec3(1.0, 0.97, 0.9), pen * 0.7);
         // Depth of field: sharp at the front, softer the further back (echoes a touch softer still).
-        float dof = smoothstep(0.45, 0.95, uProgress) * 0.006 + (uGhost > 0.0 ? 0.0035 : 0.0);
+        // Depth focus: the middle of a layer stays sharp; only its edges go softly out of focus, more the
+        // further back it is (echoes a touch softer all over), like a lens focused on the subject.
+        float edgeSoft = 1.0 - smoothstep(0.0, 0.16, max(min(m.x, 1.0 - m.x) < min(m.y, 1.0 - m.y) ? min(m.x, 1.0 - m.x) : min(m.y, 1.0 - m.y), 0.0));
+        float depthAmt = smoothstep(0.25, 0.9, uProgress);
+        float dof = (uGhost > 0.0 ? 0.0035 : 0.0) + edgeSoft * (0.0015 + 0.0045 * depthAmt);
         if (dof > 0.0006) {
           vec2 dx = vec2(dof / max(uAspect, 0.2), 0.0), dy = vec2(0.0, dof);
           tex = (tex * 2.0 + media(m + dx) + media(m - dx) + media(m + dy) + media(m - dy)) / 6.0;
@@ -682,13 +686,18 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         float breatheG = 0.75 + 0.25 * sin(uTime * 1.3 + uSeed * 5.0);
         float glitch = uGhost > 0.0
           ? (0.35 + 0.65 * edgeBand) * breatheG
-          : ((1.0 - smoothstep(0.0, 0.12, uProgress)) + smoothstep(0.84, 1.0, uProgress)) * (0.25 + 0.75 * edgeBand);
+          : ((1.0 - smoothstep(0.0, 0.12, uProgress)) + smoothstep(0.84, 1.0, uProgress)) * (0.25 + 0.75 * edgeBand)
+            // Soft colour split on the edges as the layer goes deeper (never in the middle of the picture).
+            + edgeBand * (0.3 + 0.7 * smoothstep(0.25, 0.9, uProgress)) * 0.8;
         if (glitch > 0.01) {
-          vec2 split = vec2(uGhost > 0.0 ? 0.0085 : 0.0045, 0.0018) * glitch;
+          // Echoes carry a wider colour-glitch split (like a film-title ghost); the layer itself stays gentle.
+          vec2 split = vec2(uGhost > 0.0 ? 0.017 : 0.0045, uGhost > 0.0 ? 0.004 : 0.0018) * glitch;
           vec4 cr = media(m + split);
           vec4 cb = media(m - split);
           // Blend towards the split instead of replacing the picture, so colours stay true.
           vec3 shifted = vec3(cr.r, tex.g, cb.b);
+          // Echo fringes a little stronger: the red and blue copies push further apart.
+          if (uGhost > 0.0) shifted += (vec3(cr.r, 0.0, cb.b) - vec3(tex.r, 0.0, tex.b)) * 0.35;
           tex = vec4(mix(tex.rgb, shifted, 0.85), max(tex.a, max(cr.a, cb.a) * 0.6));
         }
         float inRect = step(0.0, inside);
@@ -741,7 +750,7 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
               float w = sI.a * step(0.0, min(min(o.x, 1.0 - o.x), min(o.y, 1.0 - o.y)));
               inkAcc += w; inkSum += sI.rgb * w;
             }
-            float blot = smoothstep(0.38, 0.72, fbm4(m * 3.2 + vec2(uSeed * 2.0, uTime * 0.04)));
+            float blot = smoothstep(0.38, 0.72, fbm4(m * 3.2 + vec2(uSeed * 2.0 + sin(uTime * 0.17) * 0.4, uTime * 0.14)));
             ink = (inkAcc / 8.0) * (1.0 - tex.a * inRect) * blot;
             vec3 ic = inkSum / max(inkAcc, 0.001);
             float il = dot(ic, vec3(0.2126, 0.7152, 0.0722));
@@ -777,7 +786,6 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           float soft = smoothstep(0.0, 0.22, inside + (smoke - 0.5) * 0.12);
           alpha *= uGhost * mix(0.16, 1.0, focus) * soft;
         }
-        if (alpha < 0.003) discard;
         // Pure media colour at that spot of the edge, only shaded by the smoke's thickness.
         vec3 smokeCol = edgeCol * (0.85 + 0.4 * smoke);
         vec3 col = (tex.rgb * mediaA + smokeCol * auraA + inkCol * inkA) / max(mediaA + auraA + inkA, 0.0001);
@@ -786,6 +794,38 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
           col = mix(col, vec3(l) * 1.1 + col * 0.12, 0.38) * 1.08;
         }
+        // Colour glow: soft light in the layer's own colours blooms at random places and random moments
+        // (two independent rhythms, only some cycles light up), spilling a little past the edges.
+        if (uGhost <= 0.0) {
+          float glowSum = 0.0;
+          vec3 glowCol = vec3(0.0);
+          for (int g = 0; g < 2; g++) {
+            float fg = float(g);
+            float gt = uTime * (0.23 + 0.11 * fg) + uSeed * (3.0 + fg * 7.0);
+            float cycle = floor(gt);
+            float ph = fract(gt);
+            float h1 = fract(sin((cycle + uSeed * 13.0 + fg * 31.0) * 12.9898) * 43758.5453);
+            float h2 = fract(sin((cycle + uSeed * 7.0 + fg * 17.0) * 78.233) * 12345.6789);
+            float h3 = fract(sin((cycle + uSeed * 3.0 + fg * 5.0) * 3.17) * 9531.3);
+            float on = step(0.4, h3);
+            float pulse = sin(ph * 3.14159); pulse *= pulse;
+            vec2 cpos = vec2(mix(-0.05, 1.05, h1), mix(-0.05, 1.05, h2));
+            vec2 dd = (m - cpos) * vec2(uAspect / max(uAspect, 1.0), 1.0);
+            float blob = exp(-dot(dd, dd) * mix(6.0, 14.0, h3)) * (0.7 + 0.6 * smoke) * pulse * on;
+            // Read the picture only where a glow is actually lit (most of the time nothing is).
+            if (blob > 0.004) {
+              vec3 gc = media(clamp(cpos, 0.03, 0.97)).rgb;
+              float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722));
+              gc = clamp(mix(vec3(gl), gc, 1.5) * 1.3 + 0.03, 0.0, 1.0);
+              glowCol += gc * blob;
+              glowSum += blob;
+            }
+          }
+          float glowFade = exitFade * uVisibility * smoothstep(0.05, 0.25, uProgress) * (1.0 - returnDust);
+          col += glowCol * 0.55 * glowFade;
+          alpha = max(alpha, min(glowSum, 1.0) * 0.22 * glowFade * (1.0 - mediaA));
+        }
+        if (alpha < 0.003) discard;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -883,15 +923,21 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
       varying vec2 vSample;
       varying float vSeed;
       varying float vWisp;
+      varying float vLife;
       void main() {
         vUv = uv;
         vWisp = step(aMisc.x, 0.0);
         float seed = fract(aMisc.z + uSeed * 0.37);
         vSeed = seed;
         float t = uTime * (0.18 + seed * 0.2) + seed * 6.2831;
-        // Drift out from the edge and upward, breathing in and out of the layer. Wisps creep along the edge inside it.
+        // Live smoke: every puff is born at the edge, rolls outward and rises, swells and thins away,
+        // then is born again (own speed and moment), so the border is always moving, never a painted mark.
+        float life = fract(uTime * mix(0.09, 0.2, fract(seed * 7.13)) + seed);
+        vLife = life;
         float breathe = vWisp > 0.5 ? 1.0 + 0.35 * sin(t) : 1.0 + 0.6 * sin(t);
-        vec2 along = aNormal.yx * vec2(-1.0, 1.0) * 0.04 * sin(t * 0.6) * vWisp;
+        vec2 tangent = aNormal.yx * vec2(-1.0, 1.0);
+        vec2 along = tangent * (0.04 * sin(t * 0.6) * vWisp + (life - 0.5) * 0.07 * (fract(seed * 3.7) - 0.5) * 2.0);
+        along += aNormal * life * (vWisp > 0.5 ? 0.03 : 0.11) + vec2(0.0, life * life * 0.09);
         // Living edge: a small, never-repeating flutter (mixed frequencies per puff), like smoke in still air.
         vec2 flutter = vec2(sin(t * 1.7 + seed * 12.0) + 0.5 * sin(t * 2.9 + seed * 31.0),
                             cos(t * 1.3 + seed * 7.0) + 0.5 * cos(t * 3.3 + seed * 17.0)) * 0.011;
@@ -900,9 +946,9 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         vec4 center = modelMatrix * vec4(local, 1.0);
         vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
         vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-        float rot = seed * 6.2831 + uTime * (seed - 0.5) * 0.3;
+        float rot = seed * 6.2831 + uTime * (seed - 0.5) * 0.7;
         vec2 rp = mat2(cos(rot), sin(rot), -sin(rot), cos(rot)) * position.xy;
-        float size = uSize * aMisc.w * (1.0 + 0.12 * sin(t * 1.3));
+        float size = uSize * aMisc.w * (1.0 + 0.12 * sin(t * 1.3)) * mix(0.7, 1.4, life);
         // Colour from the media at this spot: just inside the edge for the frame, right underneath for a wisp.
         vSample = clamp(vWisp > 0.5 ? m - aNormal * 0.02 : aEdge - aNormal * 0.05 + aNormal.yx * 0.03 * sin(t * 0.4), 0.02, 0.98);
         gl_Position = projectionMatrix * viewMatrix * vec4(center.xyz + (camRight * rp.x + camUp * rp.y) * size, 1.0);
@@ -922,6 +968,7 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
       varying vec2 vSample;
       varying float vSeed;
       varying float vWisp;
+      varying float vLife;
 
       ${NOISE_GLSL}
 
@@ -930,13 +977,13 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         float r = length(p);
         if (r > 1.0 || uVisibility < 0.01) discard;
         // Inner churn: the pattern keeps flowing and curling, so the smoke never looks flat or frozen.
-        vec2 drift = vec2(vSeed * 9.0 + sin(uTime * 0.23 + vSeed * 6.0) * 0.45, -uTime * 0.14);
+        vec2 drift = vec2(vSeed * 9.0 + sin(uTime * 0.4 + vSeed * 6.0) * 0.6, -uTime * 0.32);
         #ifdef LOW_TIER
           float f = fbm4(p * 1.6 + drift);
           float lit = 0.5;
         #else
           // Domain-warped noise curls the smoke; "billows" (1 - |2n - 1|) give it the rolling, cauliflower edges.
-          vec2 q = vec2(fbm4(p * 1.5 + drift), fbm4(p * 1.5 + vec2(4.2 + uTime * 0.05, vSeed * 5.0 + uTime * 0.12)));
+          vec2 q = vec2(fbm4(p * 1.5 + drift), fbm4(p * 1.5 + vec2(4.2 + uTime * 0.11, vSeed * 5.0 + uTime * 0.25)));
           float n = fbm4(p * 2.0 + q * 1.6);
           float billow = 1.0 - abs(n * 2.0 - 1.0);
           float f = mix(n, billow, 0.45);
@@ -948,9 +995,16 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
           ? smoothstep(0.42, 0.78, f * falloff * 1.5)      // thin, broken wisps over the edge
           : smoothstep(0.22, 0.75, f * falloff * 1.45);    // fuller billows making the frame
         float envelope = smoothstep(0.0, 0.12, uProgress) * (1.0 - smoothstep(0.78, 1.0, uProgress));
-        float alpha = density * envelope * uVisibility * uAmount * mix(0.46, 0.3, vWisp);
+        // Born softly, thins away as it rises (the life cycle above), so nothing pops.
+        float lifeFade = smoothstep(0.0, 0.18, vLife) * (1.0 - smoothstep(0.6, 1.0, vLife));
+        float alpha = density * envelope * uVisibility * uAmount * mix(0.56, 0.36, vWisp) * mix(0.35, 1.0, lifeFade) * 1.15;
         if (alpha < 0.004) discard;
-        vec3 c = texture2D(uTex, mix(uCrop.xy, uCrop.zw, vSample)).rgb;
+        // The media's own colour at this part of its edge, averaged over a short stretch so it is the edge's
+        // true colour (not one stray pixel), live for videos.
+        vec2 tangentS = vec2(0.035, 0.035) * vec2(1.0, -1.0);
+        vec3 c = (texture2D(uTex, mix(uCrop.xy, uCrop.zw, vSample)).rgb
+          + texture2D(uTex, mix(uCrop.xy, uCrop.zw, clamp(vSample + tangentS, 0.01, 0.99))).rgb
+          + texture2D(uTex, mix(uCrop.xy, uCrop.zw, clamp(vSample - tangentS, 0.01, 0.99))).rgb) / 3.0;
         if (uIsVideo > 0.5) c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
         c = mix(c, uColor, uHasAlpha);
         // Keep the media's own hue. Smoke from near-black edges thins out instead of turning grey:
@@ -958,7 +1012,7 @@ export function createLayerSmokeMaterial(tex: THREE.Texture, lowTier: boolean): 
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
         alpha *= mix(0.25, 1.0, smoothstep(0.02, 0.2, luma));
         c = c * (1.0 + 0.5 * (1.0 - smoothstep(0.0, 0.2, luma)));
-        c *= mix(0.78, 1.22, lit) * mix(0.9, 1.1, f);
+        c *= mix(0.9, 1.1, lit) * mix(0.95, 1.05, f);
         gl_FragColor = vec4(c, min(alpha, 0.68));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Draft } from '../../../content/drafts';
-import { getCloudStorage, listCloudProjects, publishCloudProject, removeCloudProject } from '../../../content/cloud';
+import { getCloudStorage, getCloudViews, listCloudProjects, publishCloudProject, removeCloudProject } from '../../../content/cloud';
+import type { ProjectViews } from '../../../content/viewStats';
 import { CLOUD_API, type CloudProject, type CloudStorage } from '../../../content/cloudContract';
 import { StorageMeter } from './StorageMeter';
 
@@ -12,7 +13,12 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
   const [busy, setBusy] = useState(false);
   const [storage, setStorage] = useState<CloudStorage | null>(null);
   // Storage is extra information: a failure here never blocks publishing.
-  const refreshStorage = () => getCloudStorage().then(setStorage).catch(() => undefined);
+  const [views, setViews] = useState<ProjectViews[] | null>(null);
+  const refreshStorage = () => {
+    void getCloudStorage().then(setStorage).catch(() => undefined);
+    // Views are for the creator only (this panel sits behind Cloudflare Access); viewers never see them.
+    void getCloudViews().then(setViews).catch(() => undefined);
+  };
   useEffect(() => {
     let active = true;
     void listCloudProjects().then((items) => { if (active) { setProjects(items); setReady(true); setMessage('Online library ready. Published projects can be scanned on other devices.'); void refreshStorage(); } })
@@ -56,6 +62,7 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
     </button>
     <small role="status">{message}</small>
     {storage && <StorageMeter storage={storage} />}
+    {views && !!projects.length && <ViewsList projects={projects} views={views} />}
     <small>As many projects as fit · up to 95 MB per project.</small>
     {!!projects.length && <>
       <label>Online projects<select aria-label="Online projects" value={selected} disabled={disabled || busy} onChange={(e) => setSelected(e.target.value)}>
@@ -65,4 +72,30 @@ export function CloudPublishing({ draft, disabled, onBusy }: { draft?: Draft; di
       <button type="button" className="lpv-btn-wide lpv-delete-project" disabled={disabled || busy || !selected} onClick={() => { void remove(); }}>Remove online project</button>
     </>}
   </details>;
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Creator only: how often each published project was opened, and on what. */
+function ViewsList({ projects, views }: { projects: CloudProject[]; views: ProjectViews[] }) {
+  return <div className="lpv-views" aria-label="Views">
+    <b>Views <small>(only you see this)</small></b>
+    <ul>
+      {projects.map((p) => {
+        const v = views.find((x) => x.id === p.id);
+        const total = v?.views ?? 0;
+        const devices = v ? [
+          v.devices.phone ? plural(v.devices.phone, 'phone') : '',
+          v.devices.tablet ? plural(v.devices.tablet, 'tablet') : '',
+          v.devices.desktop ? plural(v.devices.desktop, 'computer') : '',
+        ].filter(Boolean).join(' · ') : '';
+        const systems = v ? Object.entries(v.systems).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ') : '';
+        return <li key={p.id}>
+          <span className="lpv-views-title">{p.title}</span>
+          <span className="lpv-views-count">{plural(total, 'view')}</span>
+          {total > 0 && <small>{devices}{systems ? ` — ${systems}` : ''}{v?.lastViewAt ? ` · last ${new Date(v.lastViewAt).toLocaleDateString()}` : ''}</small>}
+        </li>;
+      })}
+    </ul>
+  </div>;
 }

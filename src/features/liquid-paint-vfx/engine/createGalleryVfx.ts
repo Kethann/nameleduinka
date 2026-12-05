@@ -51,6 +51,12 @@ const CANVAS_CENTER_Y = 0.25;
 /** Hand-view backdrop for objects: a plain dark studio, no room. */
 const OBJECT_STUDIO_BG = new THREE.Color(0x0e0d12);
 const CYCLE_DURATION = 24;
+// The ending, as parts of the timeline: the particles build the picture (start → full), then the real
+// picture resolves through them (resolve start → end). Kept tight so the ending never waits on itself.
+const FORM_START = 0.56;
+const FORM_FULL = 0.74;
+const FORM_RESOLVE_START = 0.77;
+const FORM_RESOLVE_END = 0.86;
 
 // Preserve horizontal breathing room on phones instead of cropping the picture to the viewport.
 const viewFov = (aspect: number) => THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(44 / 2)) / Math.min(1, aspect)));
@@ -241,6 +247,8 @@ export interface GalleryVfxController {
   setDecorEditing: (handlers: DecorEditHandlers | null) => void;
   useDemoReel: () => void;
   setPlaying: (playing: boolean) => void;
+  /** True while the timeline runs (not paused, not holding). */
+  isPlaying: () => boolean;
   /** Start the experience again from the beginning, playing, with videos rewound. */
   replay: () => void;
   seek: (progress: number) => void;
@@ -980,21 +988,21 @@ export function createGalleryVfx(
   const computeLayerPresence = (t: number): [number, number, number, number] => {
     // Reversed flow: starts with front camera smoke (canvas veiled at 0),
     // and ends with all smoke sweeping back to reveal the complete scanned image (1,1,1,1) at t >= 0.90!
-    if (t >= 0.90) return [1, 1, 1, 1];
+    if (t >= 0.80) return [1, 1, 1, 1];
     if (t <= 0.56) return [0, 0, 0, 0];
 
     if (settings.extractionOrder === 'radial-snap') {
-      const val = THREE.MathUtils.smoothstep(t, 0.56, 0.88);
+      const val = THREE.MathUtils.smoothstep(t, 0.56, 0.78);
       return [val, val, val, val];
     }
 
     const out: [number, number, number, number] = [0, 0, 0, 0];
     // Painterly Reformation order 0 -> 1 -> 2 -> 3 as final smoke sweeps into the frame
     const reformWindows: Array<[number, number]> = [
-      [0.56, 0.70], // Layer 0
-      [0.63, 0.77], // Layer 1
-      [0.70, 0.84], // Layer 2
-      [0.77, 0.90], // Layer 3
+      [0.56, 0.65], // Layer 0
+      [0.61, 0.70], // Layer 1
+      [0.66, 0.75], // Layer 2
+      [0.71, 0.80], // Layer 3
     ];
 
     for (let i = 0; i < 4; i++) {
@@ -1008,7 +1016,7 @@ export function createGalleryVfx(
     if (t <= 0.07) return { index: 0, label: 'FRONT SMOKE SURGE' };
     if (t < 0.42) return { index: 1, label: 'SMOKE REVEALING LAYERS' };
     if (t <= 0.56) return { index: 2, label: holding ? 'HOLDING IN ROOM' : 'FRONT-TO-BACK REVEAL' };
-    if (t < 0.90) return { index: 3, label: 'SETTLING INTO FRAME' };
+    if (t < 0.86) return { index: 3, label: 'SETTLING INTO FRAME' };
     return { index: 4, label: 'SCANNED IMAGE REVEALED' };
   };
 
@@ -1031,6 +1039,11 @@ export function createGalleryVfx(
   let posterDims: [number, number] | null = null;
   let posterProj5: number | undefined;
   let posterAt = 0;
+  // A new pose from the tracker (it runs slower than the screen): the filters only learn from new poses,
+  // so repeating the same one every frame never looks like a sudden jump and lets noise through.
+  let poseSeq = 0;
+  let poseSeqSeen = 0;
+  let lastPoseFilterAt = 0;
   let poseLock = 0; // 0 -> 1 while the first lock glides in
   const posePos = new THREE.Vector3();
   const poseQuat = new THREE.Quaternion();
@@ -1143,17 +1156,18 @@ export function createGalleryVfx(
     const layerPresence: [number, number, number, number] = settings.targetVideo && progress <= 0.56
       ? [revealPresence, revealPresence, revealPresence, revealPresence]
       : computeLayerPresence(progress);
-    const drySheen = progress >= 0.90 && progress <= 0.98 ? Math.sin(((progress - 0.90) / 0.08) * Math.PI) : 0.0;
+    const drySheen = progress >= 0.86 && progress <= 0.94 ? Math.sin(((progress - 0.86) / 0.08) * Math.PI) : 0.0;
 
     // Queue visibility starts right in front camera smoke (0.04) and sweeps back into frame by 0.80
+    // The layers bow out a little sooner (by 0.78), so the particle picture and then the real one follow without a wait.
     const queueVis =
-      progress < 0.02 || progress > 0.82
+      progress < 0.02 || progress > 0.78
         ? 0
         : progress < 0.14
           ? THREE.MathUtils.smoothstep(progress, 0.02, 0.14)
           : progress <= 0.56
             ? 1.0
-            : 1.0 - THREE.MathUtils.smoothstep(progress, 0.56, 0.82);
+            : 1.0 - THREE.MathUtils.smoothstep(progress, 0.56, 0.78);
 
     // Smoke sweeps from camera front (0.0) backward into the wall frame (1.0)
     const sweepBack =
@@ -1211,10 +1225,10 @@ export function createGalleryVfx(
     // then absorbs them as it returns. Eased, so it never pops.
     // At the end the final picture is first built out of particles. Keep the real
     // artwork hidden until that formation has settled, then let it resolve through it.
-    const finalResolve = THREE.MathUtils.smoothstep(progress, 0.93, 0.985);
+    const finalResolve = THREE.MathUtils.smoothstep(progress, FORM_RESOLVE_START, FORM_RESOLVE_END);
     // The final picture is the ending: it stays hidden from the first moment of the experience
     // (no flash of it before the layers) until the particles have formed it.
-    const particlePicturePhase = progress < 0.985;
+    const particlePicturePhase = progress < FORM_RESOLVE_END;
     const hideTarget = targetTexture ? 0 : particlePicturePhase
       ? Math.max(queueVis * 0.97, 1 - finalResolve)
       : queueVis * 0.97;
@@ -1285,7 +1299,8 @@ export function createGalleryVfx(
     // Update Marvel-Intro Video/Photo Depth Queue
     // In Camera view layers keep a comfortable gap in front of the real phone (scaled to how far it is), never in the lens.
     mediaQueue.setNearLimit(viewMode === 'camera' ? cameraNearLimit(camera.position.z - artworkGroup.position.z, settings.frameDepth - 1.5) : Infinity);
-    mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing);
+    // The videos follow exactly what the button shows: holding halfway counts as paused for them too.
+    mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing && !holding);
 
     // Room particles: keep drifting (slowly while paused), so looking around always shows depth.
     particleClock += playing ? dt : 0;
@@ -1295,10 +1310,10 @@ export function createGalleryVfx(
     } else {
       // Around the real picture and out towards the phone, so the air between them is full.
       const a = artworkGroup.position;
-      particleBoxMin.set(a.x - 3.4, a.y - 2.4, a.z - 0.4);
-      particleBoxMax.set(a.x + 3.4, a.y + 2.8, a.z + Math.max(3.2, camera.position.distanceTo(a) + 1.2));
+      particleBoxMin.set(a.x - 4.6, a.y - 3.0, a.z - 1.2);
+      particleBoxMax.set(a.x + 4.6, a.y + 3.4, a.z + Math.max(3.6, camera.position.distanceTo(a) + 2.0));
     }
-    roomParticles.setBox(particleBoxMin, particleBoxMax);
+    roomParticles.setBox(particleBoxMin, particleBoxMax, artworkGroup.position);
     const heroNow = mediaQueue.getHeroTint();
     particlePalette.forEach((c, i) => {
       const sw = analyzed.palette[i % Math.max(1, analyzed.palette.length)];
@@ -1317,7 +1332,7 @@ export function createGalleryVfx(
     // Final formation: while the layers bow out, the particles build the picture, then it shows through them.
     // After the third layer passes, its cohorts settle into the picture. The final
     // frame becomes a dense particle image before the real image resolves through it.
-    const formation = THREE.MathUtils.smoothstep(progress, 0.60, 0.82) * (1 - THREE.MathUtils.smoothstep(progress, 0.94, 0.995));
+    const formation = THREE.MathUtils.smoothstep(progress, FORM_START, FORM_FULL) * (1 - THREE.MathUtils.smoothstep(progress, FORM_RESOLVE_END - 0.02, FORM_RESOLVE_END + 0.06));
     roomParticles.setFormation(formation);
     // Sound swells with the layers and the formation, rests when paused or held.
     sound.setLevel(playing && !holding ? Math.max(queueVis, formation * 0.8) : 0, settings.unmuteVideo && mediaQueue.getMode() === 'media');
@@ -1325,7 +1340,8 @@ export function createGalleryVfx(
     const flights = mediaQueue.flightsStarted;
     if (flightsHeard >= 0 && flights > flightsHeard && queueVis > 0.3 && playing) sound.whoosh(Math.min(1, queueVis));
     flightsHeard = flights;
-    const particleAmount = (settings.roomParticles ?? 0.7) * Math.max(viewMode === 'hand' ? 0.45 + 0.55 * queueVis : queueVis, formation)
+    // Always some light in the air (Camera view too), fuller while the layers fly and the picture forms.
+    const particleAmount = (settings.roomParticles ?? 0.7) * Math.max(viewMode === 'hand' ? 0.5 + 0.5 * queueVis : 0.4 + 0.6 * queueVis, formation)
       * (artworkGroup.visible || viewMode === 'hand' ? 1 : 0);
     roomParticles.update(dt, particleClock, particleAmount, mediaQueue.layerFrames(particleFrames), drawSize.y, Math.min(glPoint, drawSize.y * 0.3));
 
@@ -1358,25 +1374,41 @@ export function createGalleryVfx(
       if (cameraFromPoster(posterWorld, posterDims, canvasCenterWorld, CANVAS_W * artworkGroup.scale.x, posePos, poseQuat)) {
         tracked = true;
         heldPose = true;
-        if (poseLock === 0) posFilter.reset();
+        if (poseLock === 0) { posFilter.reset(); lastPoseFilterAt = 0; poseSeqSeen = -1; }
         poseLock = Math.min(1, poseLock + dt / 0.45);
         // Glide in, then keep a small continuous smoothing pass. Do not snap to a
         // newly estimated pose after locking: that is the visible shake on a still phone.
         const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(4, 14, poseLock));
-        posFilter.filter(posePos, dt, steadyPos);
-        camera.position.lerp(steadyPos, follow);
+        if (poseSeq !== poseSeqSeen) {
+          const poseDt = lastPoseFilterAt ? Math.min(0.2, Math.max(0.008, (now - lastPoseFilterAt) / 1000)) : 1 / 30;
+          posFilter.filter(posePos, poseDt, steadyPos);
+          poseSeqSeen = poseSeq;
+          lastPoseFilterAt = now;
+        }
+        // Adaptive follow: tiny differences (tracker noise on a still phone) are followed slowly and calmly,
+        // real moves quickly. Measured relative to the distance to the picture, so it works near and far.
+        const viewDist = Math.max(0.3, camera.position.distanceTo(canvasCenterWorld));
+        const posErr = camera.position.distanceTo(steadyPos) / viewDist;
+        const posRate = poseLock < 1 ? THREE.MathUtils.lerp(4, 14, poseLock)
+          : THREE.MathUtils.lerp(1.4, 13, THREE.MathUtils.smoothstep(posErr, 0.004, 0.05));
+        camera.position.lerp(steadyPos, 1 - Math.exp(-dt * posRate));
         if (sensorQ && now - lastSensorAt < 300) {
           // Fuse: the gyroscope gives instant, smooth turns; the picture keeps correcting the link
           // between the phone and the gallery (learnt slowly, so tracker jitter is averaged out).
           poseMap(poseQuat, sensorQ, mapSample);
           if (!pictureMap) pictureMap = mapSample.clone();
-          else pictureMap.slerp(mapSample, poseLock < 1 ? 0.35 : 1 - Math.exp(-dt * 4));
+          // Learn the link slowly when the sample only differs by tracker noise; faster when it really moved.
+          else pictureMap.slerp(mapSample, poseLock < 1 ? 0.35
+            : 1 - Math.exp(-dt * THREE.MathUtils.lerp(0.8, 5, THREE.MathUtils.smoothstep(pictureMap.angleTo(mapSample), 0.006, 0.05))));
           sensorTarget.copy(pictureMap).multiply(sensorQ);
           camera.quaternion.slerp(poseLock < 1 ? poseQuat : sensorTarget, follow);
           // Ready to hand over to the gyroscope alone, from this exact link, if the picture leaves the view.
           sensorMap = pictureMap;
         } else {
-          camera.quaternion.slerp(poseQuat, follow);
+          // No gyroscope: the same adaptive calm for turning (sub-degree jitter is followed slowly).
+          const rotRate = poseLock < 1 ? THREE.MathUtils.lerp(4, 14, poseLock)
+            : THREE.MathUtils.lerp(1.4, 12, THREE.MathUtils.smoothstep(camera.quaternion.angleTo(poseQuat), 0.004, 0.05));
+          camera.quaternion.slerp(poseQuat, 1 - Math.exp(-dt * rotRate));
         }
         controls.enabled = false;
         container.dataset.motionTracking = 'picture';
@@ -1462,7 +1494,7 @@ export function createGalleryVfx(
     setPosterPose(world, dims, proj5) {
       if (proj5 !== undefined && proj5 !== posterProj5) { posterProj5 = proj5; liveFov = 0; }
       if (!world || !dims) { posterWorld = null; return; }
-      posterWorld = world; posterDims = dims; posterAt = performance.now();
+      posterWorld = world; posterDims = dims; posterAt = performance.now(); poseSeq++;
     },
     setViewMode(mode) {
       viewMode = mode;
@@ -1623,6 +1655,8 @@ export function createGalleryVfx(
       activeVideoName = null;
       mediaQueue.useDemoReel();
     },
+
+    isPlaying() { return playing && !holding; },
 
     setPlaying(p: boolean) {
       mediaQueue.setPlaying(p);

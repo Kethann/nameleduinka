@@ -69,5 +69,24 @@ try {
   await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.roomVisible === 'true');
   console.log('PASS: objects show no room in Hand or Camera view; switching back to Picture restores the room');
   assert.equal(await hideLevel() >= 0, true);
+
+  // A video can be trimmed and split into frame layers, which then list as picture layers.
+  const photosBefore = await page.$$eval('[data-order-key^="photo:"]', (rows) => rows.length);
+  await input('Upload video clips', 'public/content/ember-night/video.mp4');
+  await page.waitForSelector('[role="dialog"][aria-label="Use this video"]');
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Video end"]')?.max) > 0.5);
+  const setRange = (label, value) => page.$eval(`[aria-label="${label}"]`, (el, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(value));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+  await setRange('Video start', 0.5);
+  await page.click('.lpv-video-sheet [aria-label="Add it as"] button:nth-child(2)');
+  await page.waitForSelector('[aria-label="Number of frames"]');
+  await setRange('Number of frames', 3);
+  await page.screenshot({ path: '.e2e/video-split-frames.png' });
+  await page.click('.lpv-video-sheet-actions .primary');
+  await page.waitForFunction((n) => document.querySelectorAll('[data-order-key^="photo:"]').length === n + 3, { timeout: 30000 }, photosBefore);
+  assert.equal(await page.$('[role="dialog"][aria-label="Use this video"]'), null);
+  console.log('PASS: a chosen part of a video splits into three frame layers');
   assert.deepEqual(errors, []);
 } finally { await browser?.close(); await server.httpServer.close(); }

@@ -44,7 +44,8 @@ export class RoomParticles {
       // edge gatherer (0/1), assigned layer (0..1), where on its edge (0..1).
       // Every particle has an assigned layer: the free half becomes that layer's
       // fine settling dust instead of only drifting through the room.
-      role.set([rnd(i * 5 + 21) < 0.5 ? 1 : 0, rnd(i * 5 + 22), rnd(i * 5 + 23)], i * 3);
+      // About two in three gather on the layers' edges: the edges are made of moving light, smoke only softens them.
+      role.set([rnd(i * 5 + 21) < 0.66 ? 1 : 0, rnd(i * 5 + 22), rnd(i * 5 + 23)], i * 3);
       const gx = i % artCols;
       const gy = Math.floor(i / artCols);
       // Keep each dot inside its own cell; the mild jitter stops the result reading as a rigid grid.
@@ -69,6 +70,7 @@ export class RoomParticles {
         uMaxPoint: { value: 128 },
         uBoxMin: { value: new THREE.Vector3(-4, -2, -0.2) },
         uBoxMax: { value: new THREE.Vector3(4, 3, 8) },
+        uCenter: { value: new THREE.Vector3(0, 0, 0) },
         uLayerCount: { value: 0 },
         uLayerPos: { value: Array.from({ length: PARTICLE_LAYERS }, () => new THREE.Vector4()) },
         // Each layer's own half-width and half-height axes in world space (its tilt and turn included).
@@ -96,6 +98,7 @@ export class RoomParticles {
         uniform float uMaxPoint;
         uniform vec3 uBoxMin;
         uniform vec3 uBoxMax;
+        uniform vec3 uCenter;
         uniform int uLayerCount;
         uniform vec4 uLayerPos[${PARTICLE_LAYERS}];
         uniform vec3 uLayerAx[${PARTICLE_LAYERS}];
@@ -117,13 +120,18 @@ export class RoomParticles {
 
         // A point of the picture in real depth: the depth model's map when there is one (near = out of
         // the wall, towards the viewer), else a light guess from brightness. Colour is the picture's own.
-        vec3 artPoint(vec2 uv, float t, out vec3 artCol) {
+        // pulse: this dot's own random glow rhythm (0..1), used where the picture is dark.
+        vec3 artPoint(vec2 uv, float t, vec3 palCol, float pulse, out vec3 artCol) {
           vec3 art = texture2D(uArt, uv).rgb;
           float lum = dot(art, vec3(0.2126, 0.7152, 0.0722));
           // The depth map covers the picture itself (inside uArtRect), rows from the top.
           vec2 duv = (uv - uArtRect.xy) / max(uArtRect.zw - uArtRect.xy, vec2(0.001));
           float depth = uDepthOn > 0.5 ? texture2D(uDepth, vec2(duv.x, 1.0 - duv.y)).r * 0.5 : lum * 0.22;
-          artCol = art * 1.2 + 0.04;
+          // Near-black parts of the picture would read as black holes in a picture made of light:
+          // there each dot glows brighter in the picture's own palette, fading in and out at its own pace.
+          float dark = 1.0 - smoothstep(0.025, 0.18, lum);
+          vec3 glow = palCol * mix(0.35, 1.25, pulse * pulse);
+          artCol = mix(art * 1.2 + 0.04, glow, dark);
           return (uArtMatrix * vec4((uv - 0.5) * uArtSize, 0.03 + depth + sin(t) * 0.008, 1.0)).xyz;
         }
 
@@ -131,7 +139,7 @@ export class RoomParticles {
           vec3 box = uBoxMax - uBoxMin;
           // Free drift: every particle has its own speed and heading (slightly rising, like warm air),
           // plus a slow sway, and wraps around the room so the air is never empty.
-          float speed = mix(0.012, 0.17, aRand.x * aRand.x);
+          float speed = mix(0.02, 0.24, aRand.x * aRand.x);
           float h = aRand.y * 6.2831;
           vec3 dir = normalize(vec3(sin(h), 0.25 + 0.6 * cos(h * 1.7 + 1.1), cos(h + 1.3)));
           float t = uTime * (0.15 + aRand.x * 0.45) + aRand.y * 40.0;
@@ -142,9 +150,31 @@ export class RoomParticles {
           vec3 edgeFade = smoothstep(0.0, 0.05, p01) * smoothstep(1.0, 0.95, p01);
           float wrapFade = edgeFade.x * edgeFade.y * edgeFade.z;
           vec3 col = uPalette[int(aRand.w * 5.999)];
+          // Flyers: half of the free particles really fly through the space, circling the picture on wide,
+          // tilted loops at their own speed, height and direction, rising and dipping like sparks on warm air.
+          if (aRole.x < 0.5 && fract(aRand.y * 13.7 + aRand.x * 3.1) < 0.5) {
+            float ring = sqrt(position.x);
+            float rx = mix(0.8, box.x * 0.5, ring);
+            float zc = mix(uBoxMin.z, uBoxMax.z, 0.42);
+            float rz = mix(0.5, (uBoxMax.z - uBoxMin.z) * 0.5, ring);
+            float turn = position.z < 0.5 ? -1.0 : 1.0;
+            float linear = mix(0.12, 0.62, aRand.x * aRand.x);
+            float ang = aRand.y * 6.2831 + turn * uTime * linear / max(rx, 0.6);
+            float tilt = (position.y - 0.5) * 0.5;
+            float hy = mix(uBoxMin.y + 0.2, uBoxMax.y - 0.2, position.y);
+            vec3 orbit = vec3(uCenter.x + cos(ang) * rx,
+                              hy + sin(ang) * rz * tilt + sin(ang * 2.0 + aRand.z * 6.0) * 0.22 + sin(t * 0.8) * 0.12,
+                              zc + sin(ang) * rz);
+            freePos = orbit + sway * 1.4;
+            wrapFade = 1.0;
+          }
 
           vec3 pos = freePos;
           float gatherAmt = 0.0;
+          float edgeLife = 1.0;
+          // Random glow in and out for dots in the dark parts of the picture: own speed and phase, with rests.
+          float darkPulse = smoothstep(0.15, 1.0, 0.5 + 0.5 * sin(uTime * mix(0.7, 2.4, aRand.x) + aRand.w * 40.0)
+            * (0.6 + 0.4 * sin(uTime * 0.37 + aRand.z * 17.0)));
           int k = 0;
           if (uLayerCount > 0) k = int(aRole.y * float(uLayerCount) - 0.0001);
           if (aRole.x > 0.5 && uLayerCount > 0) {
@@ -166,6 +196,14 @@ export class RoomParticles {
             float spread = aRand.z * aRand.z;
             float out_ = mix(-0.035, 0.045, aRand.w) + spread * 0.06 * (n.y < 0.0 ? 1.3 : 1.0);
             out_ += sin(t * (1.6 + aRand.x * 2.0) + aRand.y * 20.0) * 0.018;
+            // Some stream outward from the edge, expanding the picture into the air, and fade as they go:
+            // the edge keeps flowing, like smoke made of light.
+            if (aRand.z > 0.55) {
+              float life = fract(uTime * mix(0.12, 0.3, aRand.x) + aRand.w * 7.0);
+              out_ += life * mix(0.08, 0.3, aRand.y) * (n.y < 0.0 ? 0.7 : 1.0);
+              edgeLife = 1.0 - smoothstep(0.55, 1.0, life);
+              edgeLife *= smoothstep(0.0, 0.1, life);
+            }
             vec2 qn = (q + n * out_) / hs;           // -1..1 across the layer
             vec3 axN = ax / hs.x;
             vec3 ayN = ay / hs.y;
@@ -187,7 +225,7 @@ export class RoomParticles {
             float s = smoothstep(aRand.w * 0.40, aRand.w * 0.40 + 0.60, uSettle[k]) * uArtOn;
             if (s > 0.001) {
               vec3 artCol;
-              vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, aArtUv), t, artCol);
+              vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, aArtUv), t, uPalette[int(fract(aArtUv.x * 7.3 + aArtUv.y * 3.1) * 5.999)], darkPulse, artCol);
               pos = mix(pos, artPos, s);
               col = mix(col, artCol, s);
               gatherAmt = max(gatherAmt, s);
@@ -197,12 +235,29 @@ export class RoomParticles {
           // Final formation: as the layers end, most particles fly in from all over the room and build
           // the picture in depth, each at its own moment, before the picture itself shows through.
           float formAmt = 0.0;
+          float scanGlow = 0.0;
           if (uForm > 0.001 && uArtOn > 0.5 && aRand.z > 0.18) {
+            // Each dot arrives at its own random moment (no rows, no sweep order), like the scan's dots.
             formAmt = smoothstep(aRand.w * 0.5, aRand.w * 0.5 + 0.5, uForm);
             vec3 artCol;
-            vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, aArtUv), t, artCol);
+            vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, aArtUv), t, uPalette[int(fract(aArtUv.x * 7.3 + aArtUv.y * 3.1) * 5.999)], darkPulse, artCol);
+            // The same living shimmer as the scan: dots swirl and ripple around their place in the picture
+            // while it forms, calming down as it completes.
+            vec2 cuv = aArtUv - 0.5;
+            float dist = length(cuv);
+            float wave = sin(dist * 14.0 - uTime * 3.1 + aRand.y * 6.0);
+            float swirl = uTime * 1.1 + dist * 4.5 + aRand.y * 6.2831;
+            float calm = 1.0 - smoothstep(0.7, 1.0, uForm);
+            vec2 jig = (vec2(cos(swirl), sin(swirl)) * (0.010 + 0.012 * sin(uTime * 1.6 + aArtUv.x * 5.0)) + wave * 0.006) * calm;
+            vec3 ax = (uArtMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz;
+            vec3 ay = (uArtMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+            artPos += ax * jig.x * uArtSize.x + ay * jig.y * uArtSize.y;
+            // A soft scan line passes over the picture as it forms, lighting the dots it crosses.
+            float scanY = fract(uTime * 0.32);
+            float dy = aArtUv.y - scanY;
+            scanGlow = exp(-dy * dy * 900.0) * calm * formAmt;
             pos = mix(pos, artPos, formAmt);
-            col = mix(col, artCol, formAmt);
+            col = mix(col, artCol, formAmt) * (1.0 + scanGlow * 0.9);
             gatherAmt = max(gatherAmt, formAmt);
           }
 
@@ -222,7 +277,9 @@ export class RoomParticles {
           float twinkle = 0.7 + 0.3 * sin(uTime * (1.0 + aRand.x * 2.5) + aRand.y * 30.0);
           float tooClose = bokehOne > 0.5 ? smoothstep(0.15, 0.4, depth) : smoothstep(0.3, 0.8, depth);
           float freeDim = mix(0.8, 1.0, gatherAmt); // drifting ones are quieter than the gathered ones
-          vAlpha = uAmount * wrapFade * twinkle * tooClose * freeDim * mix(1.0, 0.2, near) * step(0.0, depth);
+          // Outward-streaming edge dots fade as they leave (only while on the edge, not once settled into the picture).
+          float flowFade = mix(1.0, edgeLife, clamp(gatherAmt - formAmt, 0.0, 1.0));
+          vAlpha = uAmount * wrapFade * twinkle * tooClose * freeDim * flowFade * mix(1.0, 0.2, near) * step(0.0, depth);
           vColor = col;
         }
       `,
@@ -253,9 +310,11 @@ export class RoomParticles {
   }
 
   /** Room box the particles drift in (scene units). */
-  setBox(min: THREE.Vector3, max: THREE.Vector3): void {
+  setBox(min: THREE.Vector3, max: THREE.Vector3, center?: THREE.Vector3): void {
     (this.material.uniforms.uBoxMin!.value as THREE.Vector3).copy(min);
     (this.material.uniforms.uBoxMax!.value as THREE.Vector3).copy(max);
+    const c = this.material.uniforms.uCenter!.value as THREE.Vector3;
+    if (center) c.copy(center); else c.copy(min).add(max).multiplyScalar(0.5);
   }
 
   /** The picture the particles settle onto. */
@@ -309,7 +368,7 @@ export class RoomParticles {
       for (let q = 0; q < 4; q++) col[k * 4 + q]!.copy(f.quad[q] ?? f.color);
       // The card starts dissolving into its cohort shortly after it crosses the third layer,
       // then the particles settle into the final frame instead of leaving a fading rectangle.
-      const target = THREE.MathUtils.smoothstep(f.progress, 0.62, 0.90) * f.visibility;
+      const target = THREE.MathUtils.smoothstep(f.progress, 0.58, 0.84) * f.visibility;
       this.settle[k] = target >= this.settle[k]! ? target : Math.max(target, this.settle[k]! - dt * 0.33);
       settle[k] = this.settle[k]!;
     }

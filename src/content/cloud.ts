@@ -1,6 +1,7 @@
 import { timeoutSignal } from '../lib/signals';
 import { CLOUD_API, cloudMediaType, cloudPath, MAX_CLOUD_FILE, MAX_CLOUD_PROJECT, MAX_CLOUD_TARGET, posterPaths, type CloudProject, type CloudStorage } from './cloudContract';
 import { draftProblems, type Draft } from './drafts';
+import type { ProjectViews } from './viewStats';
 
 async function cloudRequest(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`${CLOUD_API}${path}`, { credentials: 'same-origin', redirect: 'manual',
@@ -18,6 +19,12 @@ async function cloudRequest(path: string, init?: RequestInit): Promise<Response>
 
 export async function listCloudProjects(): Promise<CloudProject[]> {
   const value = await (await cloudRequest('/projects')).json() as { projects: CloudProject[] };
+  return value.projects;
+}
+
+/** Creator only (behind Access): how often each published project was opened, and on which devices. */
+export async function getCloudViews(): Promise<ProjectViews[]> {
+  const value = await (await cloudRequest('/views')).json() as { projects: ProjectViews[] };
   return value.projects;
 }
 
