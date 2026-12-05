@@ -71,6 +71,10 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 
 ## Status (update me)
 
+**Tracking, particle reformation and compatibility release (2026-12-05):**
+- Commit `a0f0979` (`Improve AR tracking and particle reformation`) was pushed to `origin/master`, with Kethan `<Kethann@users.noreply.github.com>` as sole author and committer.
+- The existing `arx` Cloudflare Worker was deployed with `npm run deploy` and the live deployment smoke test passed: public library, protected creator/API, exact deployed asset hashes, real uploaded-image matching, readiness/entry/Home cleanup, and no public-viewer console errors.
+
 **Your own sound, darker Hand room, more and clearer particles in the picture's colours, depth measured at Save (2026-12-04):**
 - **Compatibility audit (2026-12-05):** Creator Undo now falls back to a JSON snapshot on browsers without `structuredClone`. Scanner and Room resize no longer require `ResizeObserver`: when unavailable they use a window resize listener and clean it up on exit. This keeps editing and AR/room startup working on older phones.
 - **Steadier tracking and direct layer controls (2026-12-05):** Camera tracking now requires four confirming frames, holds through fourteen missed frames, uses a calmer MindAR and One-Euro filter, and keeps a continuous camera smoothing pass after lock instead of snapping to new pose estimates. Layer controls retain their sliders (left/right, up/down, depth, size, stretch, rotate) and now add direct Move left/right/up/down and Larger/Smaller buttons plus Centre and Reset. Default layer dimensions still use the uploaded media's own aspect ratio.
