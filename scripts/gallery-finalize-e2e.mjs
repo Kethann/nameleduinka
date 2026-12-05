@@ -263,6 +263,13 @@ try {
   });
   // Decorate the room: a framed picture, a borderless PNG, wall text and objects; one click adds, × removes.
   await revealClick(page, '.lpv-step-nav button::-p-text(Look)');
+  // Light leaks start on; the screen one can be switched off on its own and that choice is saved.
+  const leakBox = (label) => page.evaluate((text) => [...document.querySelectorAll('.lpv-check')]
+    .find((el) => el.textContent === text)?.querySelector('input')?.checked, label);
+  assert.equal(await leakBox('Light leaks on layer edges'), true);
+  assert.equal(await leakBox('Light leak on screen edges'), true);
+  await page.evaluate(() => [...document.querySelectorAll('.lpv-check')].find((el) => el.textContent === 'Light leak on screen edges').querySelector('input').click());
+  assert.equal(await leakBox('Light leak on screen edges'), false);
   await page.$eval('.lpv-decor', (el) => { el.open = true; });
   const decorCount = () => page.$eval('[data-decor-count]', (el) => Number(el.dataset.decorCount));
   await input('Add a framed picture to the room', 'public/demo/photo/picture.jpg');
@@ -282,6 +289,8 @@ try {
   await click('Finalize experience'); await saved();
   assert.equal((await readDrafts()).length, 1, 'Corrections must update the saved experience, not duplicate it');
   assert.equal((await readDrafts())[0].poster.gallery.settings.wallMessage, 'A corrected memory');
+  assert.equal((await readDrafts())[0].poster.gallery.settings.screenLeak, false);
+  assert.equal((await readDrafts())[0].poster.gallery.settings.lightLeaks, true);
   assert.equal((await readDrafts())[0].poster.gallery.settings.photoPlacements[0].x, 0.6);
   assert((await readDrafts())[0].sizes.includes(fs.statSync('public/demo/photo/picture.jpg').size), 'The replaced picture is what gets saved');
   const decorSaved = (await readDrafts())[0];

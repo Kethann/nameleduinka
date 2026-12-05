@@ -90,6 +90,14 @@ function detectBars(source: CanvasImageSource): CropRect | null {
   } catch { return null; }
 }
 const FULL = () => new THREE.Vector4(0, 0, 1, 1);
+/** Film light-leak colours: each layer gets two of these (nudged towards its own colour). */
+// Taken from real film burns: mostly warm (amber, orange, red), with magenta, violet and a cool teal.
+const LEAK_PALETTE = [
+  new THREE.Color(1.0, 0.45, 0.1), new THREE.Color(0.95, 0.16, 0.12), new THREE.Color(0.92, 0.2, 0.62),
+  new THREE.Color(0.55, 0.22, 0.95), new THREE.Color(1.0, 0.62, 0.16), new THREE.Color(0.12, 0.72, 0.8),
+  new THREE.Color(1.0, 0.74, 0.22), new THREE.Color(0.98, 0.3, 0.2),
+];
+const leakHsl = { h: 0, s: 0, l: 0 };
 interface Slot {
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
   /** Volumetric edge smoke, a child of the layer so it travels with it. */
@@ -159,6 +167,10 @@ export class MediaDepthQueue {
   private visibility = 0;
   private smokeBlend = 0.6;
   private echoes = true;
+  private lightLeaks = true;
+  /** Light-leak colours of the layer nearest the viewer, for the screen light leak. */
+  readonly frontLeak: [THREE.Color, THREE.Color] = [new THREE.Color(1, 0.42, 0.1), new THREE.Color(0.55, 0.2, 0.95)];
+  private readonly leakTint = new THREE.Color();
   /** New every time the gallery opens, so the smoke never forms the same way twice. */
   private readonly sessionSeed = Math.random() * 997;
   /** Main subjects of each picture / video / demo, refreshed for moving media. */
@@ -263,6 +275,7 @@ export class MediaDepthQueue {
   }
   setSmokeBlend(blend: number): void { this.smokeBlend = blend; }
   setSpiritEchoes(on: boolean): void { this.echoes = on; }
+  setLightLeaks(on: boolean): void { this.lightLeaks = on; }
   /** Apply the creator's dragged order. Unchanged orders do not restart the flight. */
   setLayerOrder(order: readonly string[]): void {
     if (order.join() === this.savedOrder.join()) return;
@@ -654,6 +667,7 @@ export class MediaDepthQueue {
     const sampleNow = this.sampleTimer >= 0.25;
     if (sampleNow) this.sampleTimer = 0;
     let heroDist = Infinity;
+    let frontScore = 0.02;
     const shownClips = new Set<number>();
 
     for (let i = 0; i < this.slots.length; i++) {
@@ -726,6 +740,21 @@ export class MediaDepthQueue {
       u.uSmokeBlend!.value = this.smokeBlend;
       u.uSeed!.value = hash(slot.segmentId + this.sessionSeed + 7) * 3;
       u.uEntrance!.value = ENTRANCE_CODE[placement.entrance ?? 'brush'];
+      // Light leak: two film colours of this layer's own (different for every layer), leaning a little
+      // towards the layer's main colour so they belong to it.
+      u.uLeak!.value = this.lightLeaks ? 1 : 0;
+      if (this.lightLeaks) {
+        const la = Math.floor(hash(slot.segmentId + this.sessionSeed + 11) * LEAK_PALETTE.length) % LEAK_PALETTE.length;
+        const lb = (la + 2 + Math.floor(hash(slot.segmentId + this.sessionSeed + 13) * 3)) % LEAK_PALETTE.length;
+        item.color.getHSL(leakHsl);
+        this.leakTint.setHSL(leakHsl.h, Math.min(1, leakHsl.s * 1.4 + 0.25), 0.55);
+        const leakA = u.uLeakA!.value as THREE.Color, leakB = u.uLeakB!.value as THREE.Color;
+        leakA.copy(LEAK_PALETTE[la]!).lerp(this.leakTint, 0.3);
+        leakB.copy(LEAK_PALETTE[lb]!).lerp(this.leakTint, 0.3);
+        // The screen light leak follows the layer nearest the viewer that is really on show.
+        const score = visibility * (1 - p) * THREE.MathUtils.smoothstep(p, 0.02, 0.12);
+        if (score > frontScore) { frontScore = score; this.frontLeak[0].copy(leakA); this.frontLeak[1].copy(leakB); }
+      }
 
       // 3D smoke puffs share the layer's texture, so their colour is the media's own at each edge.
       const su = slot.smoke.material.uniforms;

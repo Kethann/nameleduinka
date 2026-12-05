@@ -35,7 +35,7 @@ describe('finalized gallery content', () => {
   it('migrates older settings and bounds media/smoke controls', () => {
     const old = { ...DEFAULT_VFX_SETTINGS };
     for (const key of ['artworkPlacement', 'videoPlacements', 'photoPlacements', 'smokeEnabled', 'smokeX', 'smokeY', 'smokeZ']) delete (old as Record<string, unknown>)[key];
-    expect(gallerySettingsSchema.parse(old)).toMatchObject({ artworkPlacement: DEFAULT_MEDIA_PLACEMENT, videoPlacements: [], photoPlacements: [], smokeEnabled: true, smokeX: 0 });
+    expect(gallerySettingsSchema.parse(old)).toMatchObject({ artworkPlacement: DEFAULT_MEDIA_PLACEMENT, videoPlacements: [], photoPlacements: [], smokeEnabled: true, smokeX: 0, lightLeaks: true, screenLeak: true });
     expect(mediaPlacementSchema.parse({})).toEqual(DEFAULT_MEDIA_PLACEMENT);
     for (const patch of [{ x: Infinity }, { y: NaN }, { scale: 0 }, { rotation: 181 }, { width: 4 }]) {
       expect(mediaPlacementSchema.safeParse(patch).success).toBe(false);

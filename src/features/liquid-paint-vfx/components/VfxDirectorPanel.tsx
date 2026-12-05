@@ -455,6 +455,10 @@ export function VfxDirectorPanel({
             <h4><span className="lpv-step-no">3</span> Look</h4>
             <label className="lpv-check"><input type="checkbox" checked={settings.spiritEchoes}
               onChange={(event) => onChangeSettings({ spiritEchoes: event.target.checked })} /><span>Spirit echoes behind layers</span></label>
+            <label className="lpv-check"><input type="checkbox" checked={settings.lightLeaks}
+              onChange={(event) => onChangeSettings({ lightLeaks: event.target.checked })} /><span>Light leaks on layer edges</span></label>
+            <label className="lpv-check"><input type="checkbox" checked={settings.screenLeak}
+              onChange={(event) => onChangeSettings({ screenLeak: event.target.checked })} /><span>Light leak on screen edges</span></label>
             <label className="lpv-check"><input type="checkbox" checked={settings.smokeEnabled}
               onChange={(event) => onChangeSettings({ smokeEnabled: event.target.checked })} /><span>Show smoke</span></label>
             {settings.smokeEnabled && <>

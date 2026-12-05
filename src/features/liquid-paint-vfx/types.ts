@@ -63,7 +63,7 @@ export const DEFAULT_VFX_SETTINGS: VfxSettings = {
   display: 'picture',
   artworkPlacement: { ...DEFAULT_MEDIA_PLACEMENT },
   videoPlacements: [], photoPlacements: [], textPlacements: [], layerOrder: [], roomDecor: [],
-  smokeEnabled: true, roomParticles: 0.7, effectSound: false, soundVolume: 0.8, roomLights: 0.3, spiritEchoes: true, smokeX: 0, smokeY: 0, smokeZ: 0,
+  smokeEnabled: true, roomParticles: 0.7, effectSound: false, soundVolume: 0.8, roomLights: 0.3, spiritEchoes: true, lightLeaks: true, screenLeak: true, smokeX: 0, smokeY: 0, smokeZ: 0,
   wallMessage: '',
   messageSide: 'left',
   messageInk: 'auto',

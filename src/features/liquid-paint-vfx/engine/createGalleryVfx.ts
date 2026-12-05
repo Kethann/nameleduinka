@@ -31,6 +31,7 @@ import { RoomDecorLayer } from './roomDecor';
 import { cameraFromPoster, liveFeedFov } from './posterPose';
 import {
   createCanvasShaderMaterial,
+  createScreenLeakMaterial,
   createSmokeShaderMaterial,
   createSplashShaderMaterial,
   createSplatterPointsMaterial,
@@ -597,9 +598,10 @@ export function createGalleryVfx(
   frameGroup.position.set(0, CANVAS_CENTER_Y, ROOM.backZ + 0.06);
   scene.add(frameGroup);
 
-  const outerWoodMat = new THREE.MeshStandardMaterial({ color: 0x231914, roughness: 0.45, metalness: 0.1 });
+  // Transparent so the frame can fade away while the picture is hidden (no hard lines behind the layers).
+  const outerWoodMat = new THREE.MeshStandardMaterial({ color: 0x231914, roughness: 0.45, metalness: 0.1, transparent: true });
   // Matte inner lip: no bright edge line catching the lights around the picture.
-  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c2118, roughness: 0.9, metalness: 0 });
+  const goldTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c2118, roughness: 0.9, metalness: 0, transparent: true });
 
   const borderT = 0.14;
   const frameDepth = 0.14;
@@ -908,6 +910,16 @@ export function createGalleryVfx(
   const mediaQueue = new MediaDepthQueue(analyzed.palette, { lowTier: LOW_TIER });
   mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
   mediaQueue.setSpiritEchoes(settings.spiritEchoes);
+  mediaQueue.setLightLeaks(settings.lightLeaks);
+  // Screen light leak: soft film light round the edges of the screen (one full-screen pass, drawn last).
+  const screenLeakMat = createScreenLeakMaterial();
+  const screenLeak = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), screenLeakMat);
+  screenLeak.frustumCulled = false;
+  screenLeak.renderOrder = 100000;
+  screenLeak.visible = settings.screenLeak;
+  scene.add(screenLeak);
+  let leakClock = 0;
+  const leakArtPos = new THREE.Vector3();
   mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
   mediaQueue.setLayerOrder(settings.layerOrder);
   mediaQueue.setFrameScale(settings.frameScale);
@@ -1295,7 +1307,12 @@ export function createGalleryVfx(
     // Objects are real things: no frame and no gallery room, only the object and its layers.
     const asObject = settings.display === 'object';
     // Camera view shows the real picture in its real surroundings: no 3D frame or mat drawn over them.
-    frameGroup.visible = !asObject && viewMode === 'hand';
+    // The frame belongs to the final picture: it fades out while the picture is hidden and back with it.
+    const frameOpacity = 1 - THREE.MathUtils.smoothstep(pictureHide, 0.05, 0.6);
+    outerWoodMat.opacity = frameOpacity;
+    goldTrimMat.opacity = frameOpacity;
+    outerWoodMat.depthWrite = goldTrimMat.depthWrite = frameOpacity > 0.98;
+    frameGroup.visible = !asObject && viewMode === 'hand' && frameOpacity > 0.01;
     if (asObject !== objectShown) applyRoomVisibility();
     // Camera view: no room smoke floating on the real walls; the layers' own edges and particles carry it.
     smokeInst.visible = settings.smokeEnabled && viewMode === 'hand';
@@ -1348,6 +1365,17 @@ export function createGalleryVfx(
     mediaQueue.setNearLimit(viewMode === 'camera' ? cameraNearLimit(camera.position.z - artworkGroup.position.z, settings.frameDepth - 1.5) : Infinity);
     // The videos follow exactly what the button shows: holding halfway counts as paused for them too.
     mediaQueue.update(dt, elapsed, queueVis, settings.targetVideo, playing && !holding);
+    if (screenLeak.visible) {
+      // Pauses with everything else; slower for people who ask for less motion.
+      leakClock += playing && !holding ? dt * (reducedMotion.matches ? 0.35 : 1) : 0;
+      const lu = screenLeakMat.uniforms;
+      lu.uTime!.value = leakClock + 17;
+      // Present all the way through, a little stronger while the layers fly.
+      lu.uAmount!.value = 0.55 * (0.45 + 0.55 * queueVis);
+      const follow = 1 - Math.exp(-dt * 1.2);
+      (lu.uColA!.value as THREE.Color).lerp(mediaQueue.frontLeak[0], follow);
+      (lu.uColB!.value as THREE.Color).lerp(mediaQueue.frontLeak[1], follow);
+    }
 
     // Room particles: keep drifting (slowly while paused), so looking around always shows depth.
     particleClock += playing ? dt : 0;
@@ -1485,6 +1513,17 @@ export function createGalleryVfx(
       controls.update();
     }
     if (viewMode === 'hand') clampCameraInsideRoom();
+    if (screenLeak.visible) {
+      // Fixed in the room (set after the camera has moved this frame, so it never swims): the leak is placed
+      // by direction round the picture, so turning shows other parts of it, and facing away leaves none.
+      const lu = screenLeakMat.uniforms;
+      const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      (lu.uTan!.value as THREE.Vector2).set(tanY * camera.aspect, tanY);
+      camera.updateMatrixWorld();
+      (lu.uCamRot!.value as THREE.Matrix3).setFromMatrix4(camera.matrixWorld);
+      artworkGroup.getWorldPosition(leakArtPos);
+      (lu.uArtDir!.value as THREE.Vector3).copy(leakArtPos).sub(camera.position).normalize();
+    }
     renderer.render(scene, camera);
 
     hudTimer += dt;
@@ -1602,6 +1641,8 @@ export function createGalleryVfx(
         syncLayerColors();
       }
       if (next.spiritEchoes !== undefined) mediaQueue.setSpiritEchoes(settings.spiritEchoes);
+      if (next.lightLeaks !== undefined) mediaQueue.setLightLeaks(settings.lightLeaks);
+      if (next.screenLeak !== undefined) screenLeak.visible = settings.screenLeak;
       if (next.effectSound !== undefined) sound.setEnabled(next.effectSound);
       if (next.smokeBlend !== undefined || next.smokeEnabled !== undefined) {
         mediaQueue.setSmokeBlend(settings.smokeEnabled ? settings.smokeBlend : 0);
@@ -1772,6 +1813,8 @@ export function createGalleryVfx(
       controls.dispose();
 
       mediaQueue.dispose();
+      screenLeak.geometry.dispose();
+      screenLeakMat.dispose();
       roomParticles.dispose();
       sound.dispose();
       soundtrack.dispose();

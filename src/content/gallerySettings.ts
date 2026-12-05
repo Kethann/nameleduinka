@@ -72,6 +72,10 @@ export const gallerySettingsSchema = z.object({
   soundVolume: range(0, 1).default(0.8),
   /** See-through "spirit" copies stepping out behind each picture/video layer. */
   spiritEchoes: z.boolean().default(true),
+  /** Film light leaks on each layer: soft see-through edges lit by drifting colours (its own per layer). */
+  lightLeaks: z.boolean().default(true),
+  /** Soft film light drifting round the edges of the screen, in the colours of the layer in front. */
+  screenLeak: z.boolean().default(true),
   smokeX: range(-3, 3).default(0), smokeY: range(-2, 2).default(0), smokeZ: range(-2, 2).default(0),
   wallMessage: z.string().max(180),
   messageSide: z.enum(['left', 'right']),
