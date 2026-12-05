@@ -704,6 +704,13 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         // Only once the layer has moved back: up front it stays fully clear.
         float collage = mix(1.0, mix(0.3, 1.0, smoothstep(0.015, 0.16, luma)), band * uSmokeBlend * 0.85 * smoothstep(0.15, 0.55, uProgress));
         float mediaA = edgeMask * collage * tex.a * inRect * reveal;
+        // Returning cards break into fine grains as their own particle cohort takes over.
+        // The mask is deliberately much finer than the smoke, so it reads as particles,
+        // not as a second wipe or a hard rectangular fade.
+        float returnDust = smoothstep(0.62, 0.90, uProgress) * (1.0 - uGhost);
+        float grain = fbm4(floor(m * vec2(92.0 * max(uAspect, 1.0), 92.0)) + vec2(uSeed * 9.0, 4.7));
+        float cardRemain = 1.0 - smoothstep(grain - 0.14, grain + 0.14, returnDust);
+        mediaA *= cardRemain;
 
         // Smoke colour from the media at the nearest edge point (rectangles) or around the silhouette (cut-outs).
         vec3 edgeCol;
@@ -756,7 +763,7 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         vec2 toBorder = outV / uPad;
         aura *= (1.0 - smoothstep(0.45, 0.92, toBorder.x)) * (1.0 - smoothstep(0.45, 0.92, toBorder.y));
         // A light in-card haze; the volumetric smoke comes from the 3D puffs around the layer.
-        float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA);
+        float auraA = aura * uSmokeBlend * 0.3 * (1.0 - mediaA) * mix(1.0, 0.55, returnDust);
         float inkA = ink * 0.7 * (0.4 + 0.6 * uSmokeBlend) * smokeIn * (1.0 - mediaA);
 
         // Clear at the front; blends away (lower opacity) as it travels back into the picture.

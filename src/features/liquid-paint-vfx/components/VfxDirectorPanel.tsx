@@ -370,6 +370,14 @@ export function VfxDirectorPanel({
                   <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ width: 1, height: 1 })}>Restore proportions</button>
                 </details>
                 <div className="lpv-btn-row">
+                  <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ x: Math.max(-3, placement.x - 0.1) })}>Move left</button>
+                  <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ x: Math.min(3, placement.x + 0.1) })}>Move right</button>
+                  <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ y: Math.min(2, placement.y + 0.1) })}>Move up</button>
+                  <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ y: Math.max(-2, placement.y - 0.1) })}>Move down</button>
+                </div>
+                <div className="lpv-btn-row">
+                  <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ scale: Math.min(2, placement.scale + 0.1) })}>Larger</button>
+                  <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ scale: Math.max(0.2, placement.scale - 0.1) })}>Smaller</button>
                   <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement({ x: 0, y: 0, z: 0 })}>Centre layer</button>
                   <button type="button" className="lpv-btn-sm" onClick={() => updatePlacement(DEFAULT_MEDIA_PLACEMENT)}>Reset selected layer</button>
                 </div>

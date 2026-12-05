@@ -41,8 +41,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
   const imagePath = `${id}/picture.${imageExtension}`;
   const files: Record<string, Blob> = { [imagePath]: snapshot.artwork };
   const copy = async (media: Media[], kind: string) => {
-    const result: { src: string; name: string }[] = [];
-    for (const [index, item] of media.entries()) {
+    return Promise.all(media.map(async (item, index) => {
       const response = await fetch(item.url);
       if (!response.ok) throw new Error(`Could not save ${item.name}.`);
       const blob = await response.blob();
@@ -58,15 +57,17 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
       const fromName = /\.(mp3|m4a|aac|wav|ogg|oga|opus)$/i.exec(item.name)?.[1]?.toLowerCase();
       const ext = extensions[blob.type.split(';')[0]!] ?? (kind === 'clip' ? 'mp4' : kind === 'sound' ? fromName ?? 'mp3' : 'png');
       const src = `${id}/${kind}-${index}.${ext}`;
-      files[src] = blob; result.push({ src, name: item.name.slice(0, 200) });
-    }
-    return result;
+      files[src] = blob;
+      return { src, name: item.name.slice(0, 200) };
+    }));
   };
-  const clips = await copy(snapshot.clips, 'clip');
-  const photos = await copy(snapshot.photos, 'photo');
   const room = compactDecor(snapshot.settings.roomDecor ?? [], snapshot.decor ?? []);
-  const decor = await copy(room.images, 'decor');
-  const audio = await copy((snapshot.audio ?? []).slice(0, 1), 'sound');
+  // These jobs are independent. Starting them together keeps a multi-layer save responsive.
+  const clipsPromise = copy(snapshot.clips, 'clip');
+  const photosPromise = copy(snapshot.photos, 'photo');
+  const decorPromise = copy(room.images, 'decor');
+  const audioPromise = copy((snapshot.audio ?? []).slice(0, 1), 'sound');
+  const targetPromise = compileTarget(snapshot.artwork, progress);
   // Real depth of the picture, measured once here (free on-device model) so viewers never run the model.
   // Optional: if it cannot be measured (offline, old device) the particles guess depth from brightness.
   const depthMap: { src: string; name: string }[] = [];
@@ -76,11 +77,15 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
       const { estimateDepth } = await import('../analysis/depth');
       // Never let a slow first download hold up saving for long.
       const depth = await Promise.race([estimateDepth(snapshot.artwork),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('depth timeout')), 90000))]);
+        // Depth is an enhancement, never a reason to keep a creator waiting.
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('depth timeout')), 12000))]);
       const src = `${id}/depth.png`;
       files[src] = depth.png; depthMap.push({ src, name: 'depth.png' });
     } catch { /* keep the brightness guess */ }
   }
+  const [clips, photos, decor, audio, target] = await Promise.all([
+    clipsPromise, photosPromise, decorPromise, audioPromise, targetPromise,
+  ]);
   const settings = { ...snapshot.settings, roomDecor: room.decor };
   const poster = posterSchema.parse({
     id, title: snapshot.title.trim(), image: imagePath, aspect: snapshot.aspect ?? 1.25,
@@ -88,8 +93,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
     video: clips[0] ? { src: clips[0].src } : undefined,
     gallery: { settings, defaultMode: snapshot.defaultMode, mode: 'mixed', clips, photos, texts: snapshot.texts, decor, audio, depthMap },
   });
-  const { data } = await compileTarget(snapshot.artwork, progress);
-  const draft: Draft = { id, poster, files, target: data, updatedAt: Date.now() };
+  const draft: Draft = { id, poster, files, target: target.data, updatedAt: Date.now() };
   const problems = draftProblems(draft);
   if (problems.length) throw new Error(problems.join(' '));
   const pack = draftsToManifest([draft])!;
@@ -98,7 +102,7 @@ export async function finalizeGallery(snapshot: GallerySnapshot, progress: (perc
     ready.release();
   } finally { pack.release(); }
   // No limit on how many projects: only the device's own free space counts.
-  const bytes = Object.values(files).reduce((a, f) => a + f.size, 0) + data.length;
+  const bytes = Object.values(files).reduce((a, f) => a + f.size, 0) + target.data.length;
   if (!(await fitsOnDevice(bytes))) throw new Error('This device is out of storage space. Remove a saved project or free up space, then try again.');
   await saveDraft(draft);
   return draft;

@@ -25,18 +25,35 @@ export class RoomParticles {
     const base = new Float32Array(count * 3);
     const rand = new Float32Array(count * 4);
     const role = new Float32Array(count * 3);
+    // A stratified destination for every particle. Arrival times stay random,
+    // but destinations tile the whole final frame with no accidental empty patches.
+    const artUv = new Float32Array(count * 2);
     // Fixed seed per index: the same room every time a gallery opens on this device.
     const rnd = (n: number) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+    // Find a factor close to the portrait frame's 0.8 aspect. This gives every
+    // row the same number of dots (4200 = 60×70, low tier 1400 = 35×40), rather
+    // than leaving a sparse unfinished band at the bottom of the final image.
+    let artCols = Math.ceil(Math.sqrt(count * 0.8));
+    const maxCols = Math.ceil(Math.sqrt(count) * 1.5);
+    while (artCols < maxCols && count % artCols !== 0) artCols++;
+    const artRows = count % artCols === 0 ? count / artCols : Math.ceil(count / artCols);
     for (let i = 0; i < count; i++) {
       base.set([rnd(i * 3 + 1), rnd(i * 3 + 2), rnd(i * 3 + 3)], i * 3);
       // speed, phase, size, palette pick
       rand.set([rnd(i * 7 + 11), rnd(i * 7 + 12), rnd(i * 7 + 13), rnd(i * 7 + 14)], i * 4);
-      // gatherer (0/1), which layer (0..1), where on its edge (0..1)
+      // edge gatherer (0/1), assigned layer (0..1), where on its edge (0..1).
+      // Every particle has an assigned layer: the free half becomes that layer's
+      // fine settling dust instead of only drifting through the room.
       role.set([rnd(i * 5 + 21) < 0.5 ? 1 : 0, rnd(i * 5 + 22), rnd(i * 5 + 23)], i * 3);
+      const gx = i % artCols;
+      const gy = Math.floor(i / artCols);
+      // Keep each dot inside its own cell; the mild jitter stops the result reading as a rigid grid.
+      artUv.set([(gx + 0.16 + rnd(i * 13 + 31) * 0.68) / artCols, (gy + 0.16 + rnd(i * 13 + 32) * 0.68) / artRows], i * 2);
     }
     geo.setAttribute('position', new THREE.BufferAttribute(base, 3));
     geo.setAttribute('aRand', new THREE.BufferAttribute(rand, 4));
     geo.setAttribute('aRole', new THREE.BufferAttribute(role, 3));
+    geo.setAttribute('aArtUv', new THREE.BufferAttribute(artUv, 2));
     // The shader moves every particle anywhere in the room: never cull the cloud as a whole.
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
 
@@ -70,6 +87,7 @@ export class RoomParticles {
       vertexShader: /* glsl */ `
         attribute vec4 aRand;
         attribute vec3 aRole;
+        attribute vec2 aArtUv;
         uniform float uTime;
         uniform float uAmount;
         uniform float uViewH;
@@ -124,8 +142,9 @@ export class RoomParticles {
 
           vec3 pos = freePos;
           float gatherAmt = 0.0;
+          int k = 0;
+          if (uLayerCount > 0) k = int(aRole.y * float(uLayerCount) - 0.0001);
           if (aRole.x > 0.5 && uLayerCount > 0) {
-            int k = int(aRole.y * float(uLayerCount) - 0.0001);
             vec4 L = uLayerPos[k];
             vec2 hs = uLayerSize[k];
             // A spot on the layer's edge that creeps slowly around it, pushed out into its smoke.
@@ -144,11 +163,16 @@ export class RoomParticles {
             pos = mix(freePos, edgePos, gatherAmt);
             col = mix(col, edgeCol, gatherAmt);
 
-            // As the layer sinks into the picture, its particles settle onto the picture in depth.
-            float s = smoothstep(aRand.w * 0.45, aRand.w * 0.45 + 0.55, uSettle[k]) * uArtOn;
+          }
+
+          // The returning layer breaks into its own cohort. Edge gatherers start at
+          // the card border; the rest arrive as a finer cloud, all settling into the
+          // true depth and colours of the same final picture.
+          if (uLayerCount > 0) {
+            float s = smoothstep(aRand.w * 0.40, aRand.w * 0.40 + 0.60, uSettle[k]) * uArtOn;
             if (s > 0.001) {
               vec3 artCol;
-              vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, position.xy), t, artCol);
+              vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, aArtUv), t, artCol);
               pos = mix(pos, artPos, s);
               col = mix(col, artCol, s);
               gatherAmt = max(gatherAmt, s);
@@ -161,7 +185,7 @@ export class RoomParticles {
           if (uForm > 0.001 && uArtOn > 0.5 && aRand.z > 0.18) {
             formAmt = smoothstep(aRand.w * 0.5, aRand.w * 0.5 + 0.5, uForm);
             vec3 artCol;
-            vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, fract(position.xy + aRole.yz * 0.37)), t, artCol);
+            vec3 artPos = artPoint(mix(uArtRect.xy, uArtRect.zw, aArtUv), t, artCol);
             pos = mix(pos, artPos, formAmt);
             col = mix(col, artCol, formAmt);
             gatherAmt = max(gatherAmt, formAmt);
@@ -266,8 +290,9 @@ export class RoomParticles {
       pos[k]!.set(f.position.x, f.position.y, f.position.z, f.strength);
       size[k]!.set(f.halfW, f.halfH);
       for (let q = 0; q < 4; q++) col[k * 4 + q]!.copy(f.quad[q] ?? f.color);
-      // Settling follows the layer down into the picture, then lets go slowly once it is gone.
-      const target = THREE.MathUtils.smoothstep(f.progress, 0.7, 0.97) * f.visibility;
+      // The card starts dissolving into its cohort shortly after it crosses the third layer,
+      // then the particles settle into the final frame instead of leaving a fading rectangle.
+      const target = THREE.MathUtils.smoothstep(f.progress, 0.62, 0.90) * f.visibility;
       this.settle[k] = target >= this.settle[k]! ? target : Math.max(target, this.settle[k]! - dt * 0.33);
       settle[k] = this.settle[k]!;
     }

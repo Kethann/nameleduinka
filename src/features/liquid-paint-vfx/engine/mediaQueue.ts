@@ -690,7 +690,7 @@ export class MediaDepthQueue {
     for (let i = 0; i < this.activeCount && i < this.slots.length; i++) {
       const slot = this.slots[i]!;
       if (!slot.mesh.visible || !slot.item) { for (const e of slot.echoes) e.visible = false; continue; }
-      this.updateEchoes(slot, slot.item, slot.progress, visibility, elapsed, sampleNow);
+      this.updateEchoes(slot, slot.item, slot.progress, visibility, sampleNow);
     }
     // The smoke keeps the colour of the media all the way through, easing between layers without dropping out.
     const heroTarget = this.activeCount ? visibility : 0;
@@ -751,7 +751,7 @@ export class MediaDepthQueue {
    * towards the next layer, so the layers read as one continuous trail
    * instead of separate cards with empty gaps.
    */
-  private updateEchoes(slot: Slot, item: QueueItem, p: number, visibility: number, elapsed: number, sampleNow: boolean): void {
+  private updateEchoes(slot: Slot, item: QueueItem, p: number, visibility: number, sampleNow: boolean): void {
     // Each layer sets its own echo strength (0 turns its echoes off).
     const amount = (this.placementFor(item).echo ?? 0.6) / 0.6;
     const wanted = this.echoes && item.kind !== 'text' && amount > 0.01;
@@ -760,8 +760,13 @@ export class MediaDepthQueue {
     const behind = this.layerBehind(slot);
     mesh.updateMatrix();
     echoInverse.copy(mesh.matrix).invert();
-    // Where the next layer sits, in this layer's own units (x, y as fractions of the layer; z real depth).
-    if (behind) echoTarget.copy(behind.mesh.position).applyMatrix4(echoInverse);
+    // Echoes stay directly behind their source. Letting them chase a layer's
+    // x/y offset made the trail look like sideways duplicate cards instead of depth.
+    if (behind) {
+      echoTarget.copy(behind.mesh.position).applyMatrix4(echoInverse);
+      echoTarget.x = 0;
+      echoTarget.y = 0;
+    }
     else echoTarget.set(0, 0, Z_BACK - 0.25 - mesh.position.z); // deepest layer: trail back into the picture
     const sx = behind ? behind.mesh.scale.x / mesh.scale.x : 0.8;
     const sy = behind ? behind.mesh.scale.y / mesh.scale.y : 0.8;
@@ -782,8 +787,7 @@ export class MediaDepthQueue {
       const n = k + 1;
       // Evenly spaced through the gap; the last copy stops just short of the next layer.
       const t = (n / (count + 1)) * emerge;
-      const sway = Math.sin(elapsed * 0.6 + n * 1.7 + slot.segmentId) * 0.01;
-      echo.position.set(echoTarget.x * t + sway, echoTarget.y * t + sway * 0.5, echoTarget.z * t - 0.004 * n);
+      echo.position.set(0, 0, echoTarget.z * t - 0.004 * n);
       echo.scale.set(THREE.MathUtils.lerp(1, sx, t), THREE.MathUtils.lerp(1, sy, t), 1);
       // Drawn in true depth order between the two layers, so the see-through blending stays right.
       echo.renderOrder = THREE.MathUtils.lerp(mesh.renderOrder, orderBehind, t) - 0.01 * n;

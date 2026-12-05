@@ -179,9 +179,12 @@ describe('mixed layers', () => {
       const zs = [layer.position.z, ...echoes.map((e) => e.getWorldPosition(new THREE.Vector3()).z), behind.position.z].sort((a, b) => b - a);
       const steps = zs.slice(1).map((z, k) => zs[k]! - z);
       expect(Math.max(...steps)).toBeLessThan(gap / (echoes.length + 1) + 0.02);
-      // The last echo also slides sideways most of the way to where the next layer sits.
+      // Echoes remain aligned with their own layer; sideways interpolation reads as duplicate cards.
       const last = echoes[echoes.length - 1]!.getWorldPosition(new THREE.Vector3());
-      expect(last.distanceTo(behind.position)).toBeLessThan(layer.position.distanceTo(behind.position) * 0.4);
+      const source = layer.getWorldPosition(new THREE.Vector3());
+      // Allow the small parent-transform update delta, but never a card-width slide.
+      expect(Math.abs(last.x - source.x)).toBeLessThan(0.02);
+      expect(Math.abs(last.y - source.y)).toBeLessThan(0.02);
       checked++;
     }
     expect(checked).toBeGreaterThan(0);

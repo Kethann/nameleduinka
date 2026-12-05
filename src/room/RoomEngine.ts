@@ -76,7 +76,8 @@ export class RoomEngine {
   private readonly clock = new THREE.Clock();
   private elapsed = 0;
   private disposed = false;
-  private readonly resizeObserver: ResizeObserver;
+  private readonly resizeObserver: ResizeObserver | null;
+  private readonly onWindowResize = () => this.resize();
   private readonly virtualRoom: VirtualRoom;
   private view: RoomViewMode = 'camera';
 
@@ -154,8 +155,9 @@ export class RoomEngine {
     this.highlight.renderOrder = 20;
     this.scene.add(this.highlight);
 
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(container);
+    this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
+    this.resizeObserver?.observe(container);
+    if (!this.resizeObserver) window.addEventListener('resize', this.onWindowResize);
     window.addEventListener('deviceorientation', this.onOrientation);
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', this.onPointerDown);
@@ -385,7 +387,8 @@ export class RoomEngine {
     this.disposed = true;
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('deviceorientation', this.onOrientation);
-    this.resizeObserver.disconnect();
+    this.resizeObserver?.disconnect();
+    window.removeEventListener('resize', this.onWindowResize);
     this.cameraVideo.style.visibility = '';
     if (!keepCamera) {
       stopStream(this.stream);

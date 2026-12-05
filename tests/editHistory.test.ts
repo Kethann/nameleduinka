@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditHistory } from '../src/content/editHistory';
 
 describe('creator edit history', () => {
+  afterEach(() => vi.unstubAllGlobals());
   it('restores independent snapshots without retaining mutable references', () => {
     const history = new EditHistory<{ position: { x: number } }>();
     const state = { position: { x: 1 } };
@@ -9,6 +10,14 @@ describe('creator edit history', () => {
     state.position.x = 9;
     expect(history.undo()).toEqual({ position: { x: 1 } });
     expect(history.canUndo).toBe(false);
+  });
+  it('falls back safely when an older browser has no structuredClone', () => {
+    vi.stubGlobal('structuredClone', undefined);
+    const history = new EditHistory<{ settings: { scale: number } }>();
+    const state = { settings: { scale: 1 } };
+    history.record(state, 'size', 0);
+    state.settings.scale = 2;
+    expect(history.undo()).toEqual({ settings: { scale: 1 } });
   });
   it('groups continuous input but separates controls and later edits', () => {
     const history = new EditHistory<number>();

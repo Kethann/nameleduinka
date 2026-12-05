@@ -40,7 +40,8 @@ export class ScannerEngine {
   private readonly clock = new THREE.Clock();
   private disposed = false;
   private readonly budget = PARTICLE_BUDGET[perfTier()];
-  private readonly resizeObserver: ResizeObserver;
+  private readonly resizeObserver: ResizeObserver | null;
+  private readonly onWindowResize = () => this.resize();
   private restarting = false;
   /** Set while handing over to the room: the video must keep playing. */
   private keepPlaying = false;
@@ -74,8 +75,9 @@ export class ScannerEngine {
       this.scene.add(g);
       this.anchors.push(g);
     }
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(container);
+    this.resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => this.resize()) : null;
+    this.resizeObserver?.observe(container);
+    if (!this.resizeObserver) window.addEventListener('resize', this.onWindowResize);
     // Rotating the phone swaps the camera's width and height; tracking must restart for it.
     this.cameraVideo.addEventListener('resize', this.onCameraResize);
   }
@@ -260,7 +262,8 @@ export class ScannerEngine {
     this.renderer.setAnimationLoop(null);
     this.tracker?.stop(); // reports "lost" for the poster in view
     this.tracker = null;
-    this.resizeObserver.disconnect();
+    this.resizeObserver?.disconnect();
+    window.removeEventListener('resize', this.onWindowResize);
     this.cameraVideo.removeEventListener('resize', this.onCameraResize);
     if (!keepCameraAndVideo) {
       stopStream(this.stream);

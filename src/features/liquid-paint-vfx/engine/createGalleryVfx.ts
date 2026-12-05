@@ -259,8 +259,14 @@ export function createGalleryVfx(
 
   // 1. Renderer
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: !LOW_TIER, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(pixelRatio());
-  renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+  // Start crisp, then adapt on a real device if its GPU cannot sustain the scene.
+  // A stable frame rate is more valuable than pixels the phone cannot draw in time.
+  const maxPixelRatio = pixelRatio();
+  let renderPixelRatio = maxPixelRatio;
+  let renderWidth = container.clientWidth || window.innerWidth;
+  let renderHeight = container.clientHeight || window.innerHeight;
+  renderer.setPixelRatio(renderPixelRatio);
+  renderer.setSize(renderWidth, renderHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping =
     (THREE as unknown as { NeutralToneMapping?: THREE.ToneMapping }).NeutralToneMapping ??
@@ -992,7 +998,7 @@ export function createGalleryVfx(
   const sensorTarget = new THREE.Quaternion();
   const mapSample = new THREE.Quaternion();
   // Steadies the tracked position: firm when the phone is still, quick when it moves.
-  const posFilter = new OneEuroVec3(1.0, 1.5);
+  const posFilter = new OneEuroVec3(0.55, 0.8);
   const steadyPos = new THREE.Vector3();
   // Poster tracking: while the real picture is in view, the 3D camera copies the real camera,
   // so the canvas sits on the picture and the layers keep true depth around it.
@@ -1040,16 +1046,21 @@ export function createGalleryVfx(
   let elapsed = 0;
   let rafId = 0;
   let hudTimer = 0;
+  let slowFrames = 0;
+  let smoothFrames = 0;
+  let lastQualityCheck = performance.now();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const onResize = () => {
     const w = container.clientWidth || window.innerWidth;
     const h = Math.max(1, container.clientHeight || window.innerHeight);
+    renderWidth = w;
+    renderHeight = h;
     camera.aspect = w / h;
     liveFov = 0; updateFov();
     camera.updateProjectionMatrix();
     if (messageFocused) focusWallMessage();
-    renderer.setPixelRatio(pixelRatio());
+    renderer.setPixelRatio(renderPixelRatio);
     renderer.setSize(w, h);
   };
   window.addEventListener('resize', onResize);
@@ -1062,6 +1073,26 @@ export function createGalleryVfx(
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsed += dt;
+
+    // Retune at most every two seconds to avoid reallocating the drawing buffer
+    // during a temporary hitch. Slow phones step down quickly; fast ones regain
+    // detail gradually after a sustained smooth run.
+    if (dt > 1 / 42) slowFrames++;
+    else if (dt < 1 / 55) smoothFrames++;
+    if (now - lastQualityCheck >= 2000) {
+      const minRatio = LOW_TIER ? 0.85 : 1;
+      let nextRatio = renderPixelRatio;
+      if (slowFrames >= 18) nextRatio = Math.max(minRatio, renderPixelRatio - 0.2);
+      else if (slowFrames <= 3 && smoothFrames >= 80) nextRatio = Math.min(maxPixelRatio, renderPixelRatio + 0.1);
+      if (nextRatio !== renderPixelRatio) {
+        renderPixelRatio = nextRatio;
+        renderer.setPixelRatio(renderPixelRatio);
+        renderer.setSize(renderWidth, renderHeight, false);
+      }
+      slowFrames = 0;
+      smoothFrames = 0;
+      lastQualityCheck = now;
+    }
 
     // Advance timeline with Manual Hold at t = 0.50 when autoReturn is OFF
     if (playing && !holding) {
@@ -1151,7 +1182,13 @@ export function createGalleryVfx(
     canvasShaderMat.uniforms.uRoomDim!.value = pictureLight;
     // The scanned picture steps aside while the layers play (unless its own clip plays on it),
     // then absorbs them as it returns. Eased, so it never pops.
-    const hideTarget = targetTexture ? 0 : queueVis * 0.97;
+    // At the end the final picture is first built out of particles. Keep the real
+    // artwork hidden until that formation has settled, then let it resolve through it.
+    const finalResolve = THREE.MathUtils.smoothstep(progress, 0.93, 0.985);
+    const particlePicturePhase = progress > 0.56 && progress < 0.985;
+    const hideTarget = targetTexture ? 0 : particlePicturePhase
+      ? Math.max(queueVis * 0.97, 1 - finalResolve)
+      : queueVis * 0.97;
     pictureHide += (hideTarget - pictureHide) * Math.min(1, dt * (hideTarget > pictureHide ? 3 : 1.6));
     canvasShaderMat.uniforms.uHide!.value = pictureHide;
     // A picture leaves an empty dark canvas in the room; an object (or Camera view) leaves nothing.
@@ -1249,7 +1286,9 @@ export function createGalleryVfx(
       canvasShaderMat.uniforms.uArtRect!.value as THREE.Vector4);
     renderer.getDrawingBufferSize(drawSize);
     // Final formation: while the layers bow out, the particles build the picture, then it shows through them.
-    const formation = THREE.MathUtils.smoothstep(progress, 0.5, 0.8) * (1 - THREE.MathUtils.smoothstep(progress, 0.93, 1.0));
+    // After the third layer passes, its cohorts settle into the picture. The final
+    // frame becomes a dense particle image before the real image resolves through it.
+    const formation = THREE.MathUtils.smoothstep(progress, 0.60, 0.82) * (1 - THREE.MathUtils.smoothstep(progress, 0.94, 0.995));
     roomParticles.setFormation(formation);
     // Sound swells with the layers and the formation, rests when paused or held.
     sound.setLevel(playing && !holding ? Math.max(queueVis, formation * 0.8) : 0, settings.unmuteVideo && mediaQueue.getMode() === 'media');
@@ -1285,17 +1324,18 @@ export function createGalleryVfx(
     // 3. neither: touch drag.
     updateFov();
     let tracked = false;
-    if (viewMode === 'camera' && posterWorld && posterDims && now - posterAt < 300) {
+    if (viewMode === 'camera' && posterWorld && posterDims && now - posterAt < 450) {
       canvasCenterWorld.copy(artworkGroup.position);
       if (cameraFromPoster(posterWorld, posterDims, canvasCenterWorld, CANVAS_W * artworkGroup.scale.x, posePos, poseQuat)) {
         tracked = true;
         heldPose = true;
         if (poseLock === 0) posFilter.reset();
         poseLock = Math.min(1, poseLock + dt / 0.45);
-        // Glide in on the first lock, then follow tightly (the tracker already smooths jitter).
-        const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(6, 30, poseLock));
+        // Glide in, then keep a small continuous smoothing pass. Do not snap to a
+        // newly estimated pose after locking: that is the visible shake on a still phone.
+        const follow = 1 - Math.exp(-dt * THREE.MathUtils.lerp(4, 14, poseLock));
         posFilter.filter(posePos, dt, steadyPos);
-        camera.position.lerp(steadyPos, poseLock < 1 ? follow : 1);
+        camera.position.lerp(steadyPos, follow);
         if (sensorQ && now - lastSensorAt < 300) {
           // Fuse: the gyroscope gives instant, smooth turns; the picture keeps correcting the link
           // between the phone and the gallery (learnt slowly, so tracker jitter is averaged out).
