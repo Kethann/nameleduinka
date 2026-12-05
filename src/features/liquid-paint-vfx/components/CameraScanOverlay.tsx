@@ -30,7 +30,11 @@ interface Props {
   initialFile?: File;
   /** Opened from the start page's Scan image: go straight to the camera, no second choice. */
   autoCamera?: boolean;
-  onPrepareScene: () => Promise<void>;
+  /**
+   * Load everything for this experience before Experience it turns on. Returns true when the gallery has
+   * taken the prepared media over (it then owns and releases it; this card must not).
+   */
+  onPrepareScene: (prepared: PreparedGalleryExperience) => Promise<boolean>;
   onExperience: (prepared: PreparedGalleryExperience) => Promise<void>;
   onClose: () => void;
 }
@@ -219,18 +223,21 @@ export function CameraScanOverlay({ allowUpload, initialFile, autoCamera = false
       poster,
       anySignal([op.signal, timeoutSignal(90000)]),
     );
+    if (library.current) result.tracking = { targets: library.current.targets, index };
+    let adopted = false;
     try {
-      await onPrepareScene();
+      adopted = await onPrepareScene(result);
     } catch (error) {
       result.release();
       throw error;
     }
+    // Once the gallery has it, it frees the media itself: this card keeps a copy that frees nothing.
+    const owned: PreparedGalleryExperience = adopted ? { ...result, release: () => undefined } : result;
     if (!current(op)) {
-      result.release();
+      owned.release();
       return;
     }
-    if (library.current) result.tracking = { targets: library.current.targets, index };
-    prepared.current = result;
+    prepared.current = owned;
     setPreview(result.image);
     setStage('ready');
     setMessage('Ready to experience.');

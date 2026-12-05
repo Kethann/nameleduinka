@@ -690,7 +690,7 @@ export class MediaDepthQueue {
       const cw = Math.max(0.3, item.crop.z - item.crop.x), ch = Math.max(0.3, item.crop.w - item.crop.y);
       const aspect = item.aspect * (cw / ch);
       const wideFit = Math.min(1, MAX_WIDE / aspect);
-      const height = THREE.MathUtils.lerp(1.75, 0.95, Math.pow(depthT, 0.85)) * this.frameScale * wideFit;
+      const height = THREE.MathUtils.lerp(1.62, 0.88, Math.pow(depthT, 0.85)) * this.frameScale * wideFit;
       const placed = placeMedia({ x, y, z, scale: height }, placement);
       const span = 1 + 2 * LAYER_PAD;
       const width = placed.width * aspect;
@@ -859,7 +859,8 @@ export class MediaDepthQueue {
       echo.position.set(side + drift, (n % 2 ? -0.5 : 0.5) * 0.012 * n * emerge, echoTarget.z * t - 0.004 * n);
       // Each copy further back is a little larger, so the ghosts show around the layer in depth (a 3D
       // echo trail you can see from the front), not hidden exactly behind it.
-      const grow = 1 + 0.2 * n * emerge;
+      // Kept modest: every echo is a full see-through layer, so its size is what the phone pays for.
+      const grow = 1 + 0.09 * n * emerge;
       echo.scale.set(THREE.MathUtils.lerp(1, sx, t) * grow, THREE.MathUtils.lerp(1, sy, t) * grow, 1);
       // Drawn in true depth order between the two layers, so the see-through blending stays right.
       echo.renderOrder = THREE.MathUtils.lerp(mesh.renderOrder, orderBehind, t) - 0.01 * n;

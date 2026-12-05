@@ -220,7 +220,8 @@ export function VfxDirectorPanel({
     element.scrollIntoView({ block: 'start', behavior: 'instant' });
     if (document.activeElement !== element) { retry(); return; }
     // A late tap (or a re-render) can drop focus back to the page for a moment after the step opens.
-    // For a short while, if focus falls to nothing, put it back on the step (never steal it from a control).
+    // Until the same deadline (a busy phone can be seconds late), if focus falls to nothing, put it back
+    // on the step (never steal it from a control).
     const keep = (e: FocusEvent) => {
       if (e.relatedTarget) return;
       window.setTimeout(() => {
@@ -229,7 +230,7 @@ export function VfxDirectorPanel({
       }, 0);
     };
     element.addEventListener('focusout', keep);
-    window.setTimeout(() => element.removeEventListener('focusout', keep), 1800);
+    window.setTimeout(() => element.removeEventListener('focusout', keep), Math.max(1800, until - performance.now()));
   };
   const goTo = (next: Step) => {
     // The step already shown does not re-render, so move focus to it straight away.

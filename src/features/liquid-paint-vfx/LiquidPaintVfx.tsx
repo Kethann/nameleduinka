@@ -131,6 +131,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   // From the start page's Scan image the camera opens at once; later scans offer camera or upload.
   const [autoCamera, setAutoCamera] = useState(!creator && !initialFile);
   const [opened, setOpened] = useState(creator);
+  // The latest value for handlers that run right after setOpened (state in their closure would be stale).
+  const openedRef = useRef(creator);
+  openedRef.current = opened;
   const [savedDrafts, setSavedDrafts] = useState<Draft[]>([]);
   const [savedId, setSavedId] = useState<string>();
   const [title, setTitle] = useState('My gallery');
@@ -506,7 +509,13 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     [creator, saving, hasTarget, handleAddPhotos, handleAddVideos, handleUploadArtwork],
   );
 
-  const handleExperience = useCallback(async (ready: PreparedGalleryExperience) => {
+  /**
+   * The slow part of opening an experience: every video, picture and sound loaded, shaders compiled and
+   * the phone's speed measured (warmUp). Runs while the scan card says "Preparing", so Experience it only
+   * turns on when nothing is left to load. The experience waits paused until it is opened.
+   */
+  const loadedRef = useRef<PreparedGalleryExperience | null>(null);
+  const loadExperience = useCallback(async (ready: PreparedGalleryExperience) => {
     const controller = controllerRef.current;
     if (!controller) throw new Error('The gallery is not ready. Please try again.');
     // Projects saved before a setting existed get its default (e.g. no room decoration yet).
@@ -525,13 +534,27 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     const savedSound = ready.audio?.[0];
     applySound(savedSound ? { url: savedSound.url, name: savedSound.name } : null);
     await controller.loadArtworkFromUrl(ready.image);
-    await controller.warmUp();
+    await controller.warmUp({ measure: true });
     for (const clip of videoClipsRef.current) URL.revokeObjectURL(clip.url);
     for (const photo of photoFramesRef.current) URL.revokeObjectURL(photo.url);
     for (const picture of decorFramesRef.current) URL.revokeObjectURL(picture.url);
     decorFramesRef.current = ready.decor; setDecorFrames(ready.decor);
     videoClipsRef.current = ready.clips; photoFramesRef.current = ready.photos;
     experienceRef.current?.release(); experienceRef.current = ready;
+    loadedRef.current = ready;
+    controller.setPlaying(false);
+  }, [applySound]);
+
+  const handleExperience = useCallback(async (ready: PreparedGalleryExperience) => {
+    const controller = controllerRef.current;
+    if (!controller) throw new Error('The gallery is not ready. Please try again.');
+    // Already loaded while the scan card prepared it (the card passes the same poster): open at once.
+    if (loadedRef.current?.poster !== ready.poster) await loadExperience(ready);
+    ready = loadedRef.current ?? ready;
+    loadedRef.current = null;
+    const texts = ready.texts.map((t, i) => ({ ...t, id: `text-${ready.poster.id}-${i}` }));
+    // From the very first frame, playing.
+    controller.replay();
     // Viewers only: one anonymous view for a published project (the creator's own previews never count).
     // Only published (online) projects are counted: their media comes from /api/media/.
     if (!creator && /\/api\/media\//.test(ready.poster.image)) recordView(ready.poster.id);
@@ -666,13 +689,22 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
           allowUpload
           initialFile={matchFile}
           autoCamera={autoCamera}
-          onPrepareScene={async () => {
-            const controller = controllerRef.current;
-            if (!controller) throw new Error('The gallery is not ready. Please try again.');
-            await controller.warmUp();
+          onPrepareScene={async (ready) => {
+            // Everything loads now, behind "Preparing": Experience it turns on only when the experience is
+            // fully loaded and measured, so it plays smoothly from its first frame.
+            await loadExperience(ready);
+            return true;
           }}
-          onExperience={async (ready) => { await handleExperience(ready); setOpened(true); }}
-          onClose={() => { setScanning(false); setMatchFile(undefined); setAutoCamera(false); if (!creator && !experienceRef.current) onHome?.(); }}
+          onExperience={async (ready) => { await handleExperience(ready); openedRef.current = true; setOpened(true); }}
+          onClose={() => {
+            setScanning(false); setMatchFile(undefined); setAutoCamera(false);
+            const loaded = loadedRef.current;
+            // Closed after a picture was prepared but not opened: if an experience was already showing, open the
+            // newly scanned one (the old one is gone); with nothing open yet, go home as before.
+            if (loaded && openedRef.current) { void handleExperience(loaded).catch((e: unknown) => showToast(e instanceof Error ? e.message : 'Could not open.')); return; }
+            if (loaded) { loadedRef.current = null; controllerRef.current?.setPlaying(false); }
+            if (!creator && (!experienceRef.current || !openedRef.current)) onHome?.();
+          }}
         />
       )}
 

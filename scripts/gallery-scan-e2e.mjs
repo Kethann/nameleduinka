@@ -156,6 +156,10 @@ try {
   await releaseVideo();
   await status('Ready to experience');
   assert.equal(await disabled(), false);
+  // Loading includes measuring this device: by the time Experience it turns on, the sharpness is chosen
+  // and the experience is loaded, waiting paused at its start (hidden calibration left no trace).
+  assert(Number(await page.$eval('.lpv-canvas-host', (el) => el.dataset.pixelRatio)) > 0, 'speed measured while preparing');
+  assert.equal(await page.$eval('.lpv-canvas-host canvas', (el) => el.style.opacity), '');
   fs.mkdirSync('.e2e', { recursive: true });
   await page.screenshot({ path: '.e2e/gallery-scan-ready.png' });
   await click('Experience it');

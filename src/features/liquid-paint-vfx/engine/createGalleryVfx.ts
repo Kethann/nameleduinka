@@ -228,7 +228,8 @@ export interface GalleryVfxController {
   setPosterPose: (world: number[] | null, dims: [number, number] | null, proj5?: number) => void;
   exportArtwork: () => Promise<Blob>;
   getMediaMode: () => VfxHudState['mediaMode'];
-  warmUp: () => Promise<void>;
+  /** Compile every shader and upload media; with measure, also find the sharpness this phone can hold smoothly (about 1–2 s, hidden). */
+  warmUp: (options?: { measure?: boolean }) => Promise<void>;
   focusWallMessage: () => void;
   updateSettings: (next: Partial<VfxSettings>) => void;
   loadArtworkImage: (file: File) => Promise<void>;
@@ -1083,9 +1084,61 @@ export function createGalleryVfx(
   let elapsed = 0;
   let rafId = 0;
   let hudTimer = 0;
-  let slowFrames = 0;
-  let smoothFrames = 0;
+  // Adaptive sharpness, by measured time (not a count of slow frames: a phone at 6 fps draws only six
+  // frames a second, so a count never reached its threshold and quality never came down).
+  let frameMsSum = 0;
+  let frameCount = 0;
+  let smoothWindows = 0;
   let lastQualityCheck = performance.now();
+  /** While loading, the experience is played hidden for a moment to measure this phone (see warmUp). */
+  let calibrating: { samples: number[] } | null = null;
+  const minPixelRatio = LOW_TIER ? 0.75 : 1;
+  const setRenderRatio = (ratio: number) => {
+    const next = Math.round(THREE.MathUtils.clamp(ratio, minPixelRatio, maxPixelRatio) * 20) / 20;
+    if (Math.abs(next - renderPixelRatio) < 0.05) return;
+    renderPixelRatio = next;
+    renderer.setPixelRatio(renderPixelRatio);
+    renderer.setSize(renderWidth, renderHeight, false);
+    container.dataset.pixelRatio = renderPixelRatio.toFixed(2);
+  };
+  /** The sharpness that should draw a frame in about `targetMs`, from a measured frame time (cost grows with pixels). */
+  const ratioFor = (measuredMs: number, targetMs: number) => renderPixelRatio * Math.sqrt(targetMs / Math.max(1, measuredMs));
+  /**
+   * Part of loading ("Experience it" waits for it): play the busiest moment (layers flying) hidden for a
+   * second, measure this phone's real frame time, and start at the sharpness it can hold smoothly.
+   * Then everything returns to the very start, so the viewer sees the experience from its first frame.
+   */
+  const calibrate = async () => {
+    if (calibrating || disposed || document.hidden) return;
+    const saved = { progress, playing, holding, opacity: renderer.domElement.style.opacity };
+    const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        calibrating = { samples: [] };
+        progress = 0.3; playing = true; holding = false;
+        renderer.domElement.style.opacity = '0';
+        const started = performance.now();
+        // Up to 1.2 s, or 24 frames; the first frames (uploads, first draws) are left out.
+        while (performance.now() - started < 1200 && calibrating.samples.length < 26 && !disposed) await wait(50);
+        const frames = calibrating.samples.slice(2).filter((ms) => ms < 1000).sort((a, b) => a - b);
+        calibrating = null;
+        if (frames.length < 3) break;
+        const typical = frames[Math.floor(frames.length * 0.6)]!;
+        container.dataset.calibratedMs = typical.toFixed(1);
+        if (typical <= 18) break;
+        setRenderRatio(ratioFor(typical, 16));
+        if (renderPixelRatio <= minPixelRatio) break;
+      }
+    } finally {
+      calibrating = null;
+      progress = saved.progress; playing = saved.playing; holding = saved.holding;
+      renderer.domElement.style.opacity = saved.opacity;
+      mediaQueue.restart();
+      pictureHide = settings.targetVideo ? 0 : 1;
+      frameMsSum = 0; frameCount = 0; lastQualityCheck = performance.now();
+      container.dataset.pixelRatio = renderPixelRatio.toFixed(2);
+    }
+  };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   const onResize = () => {
@@ -1107,30 +1160,24 @@ export function createGalleryVfx(
   const animate = (now: number) => {
     rafId = requestAnimationFrame(animate);
     if (document.hidden) { lastTime = now; return; }
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    const rawMs = now - lastTime;
+    const dt = Math.min(0.05, Math.max(0.001, rawMs / 1000));
     lastTime = now;
     // The animation clock stops on Pause: smoke, echoes, particles and shaders all hold still,
     // while the camera can still be turned to look around the frozen moment.
     if (playing) elapsed += dt;
 
-    // Retune at most every two seconds to avoid reallocating the drawing buffer
-    // during a temporary hitch. Slow phones step down quickly; fast ones regain
-    // detail gradually after a sustained smooth run.
-    if (dt > 1 / 42) slowFrames++;
-    else if (dt < 1 / 55) smoothFrames++;
-    if (now - lastQualityCheck >= 2000) {
-      // Capable devices never drop below 75% of their sharpness cap, so the picture stays crisp.
-      const minRatio = LOW_TIER ? 0.85 : Math.max(1, maxPixelRatio * 0.75);
-      let nextRatio = renderPixelRatio;
-      if (slowFrames >= 18) nextRatio = Math.max(minRatio, renderPixelRatio - 0.2);
-      else if (slowFrames <= 3 && smoothFrames >= 80) nextRatio = Math.min(maxPixelRatio, renderPixelRatio + 0.1);
-      if (nextRatio !== renderPixelRatio) {
-        renderPixelRatio = nextRatio;
-        renderer.setPixelRatio(renderPixelRatio);
-        renderer.setSize(renderWidth, renderHeight, false);
-      }
-      slowFrames = 0;
-      smoothFrames = 0;
+    // Retune once a second from the average real frame time: too slow steps down straight to the
+    // sharpness that fits (no long stutter while it creeps down); a sustained smooth run regains detail slowly.
+    if (calibrating) calibrating.samples.push(rawMs);
+    else if (rawMs < 1000) { frameMsSum += rawMs; frameCount++; }
+    if (now - lastQualityCheck >= 1000) {
+      const avg = frameCount ? frameMsSum / frameCount : 0;
+      if (frameCount >= 3 && avg > 24) { setRenderRatio(Math.min(renderPixelRatio - 0.1, ratioFor(avg, 17))); smoothWindows = 0; }
+      else if (frameCount >= 30 && avg < 15) { if (++smoothWindows >= 3) { setRenderRatio(renderPixelRatio + 0.1); smoothWindows = 0; } }
+      else smoothWindows = 0;
+      frameMsSum = 0;
+      frameCount = 0;
       lastQualityCheck = now;
     }
 
@@ -1335,10 +1382,11 @@ export function createGalleryVfx(
     const formation = THREE.MathUtils.smoothstep(progress, FORM_START, FORM_FULL) * (1 - THREE.MathUtils.smoothstep(progress, FORM_RESOLVE_END - 0.02, FORM_RESOLVE_END + 0.06));
     roomParticles.setFormation(formation);
     // Sound swells with the layers and the formation, rests when paused or held.
-    sound.setLevel(playing && !holding ? Math.max(queueVis, formation * 0.8) : 0, settings.unmuteVideo && mediaQueue.getMode() === 'media');
-    soundtrack.sync(playing && !holding && !document.hidden, settings.soundVolume ?? 0.8);
+    const audible = playing && !holding && !calibrating;
+    sound.setLevel(audible ? Math.max(queueVis, formation * 0.8) : 0, settings.unmuteVideo && mediaQueue.getMode() === 'media');
+    soundtrack.sync(audible && !document.hidden, settings.soundVolume ?? 0.8);
     const flights = mediaQueue.flightsStarted;
-    if (flightsHeard >= 0 && flights > flightsHeard && queueVis > 0.3 && playing) sound.whoosh(Math.min(1, queueVis));
+    if (flightsHeard >= 0 && flights > flightsHeard && queueVis > 0.3 && playing && !calibrating) sound.whoosh(Math.min(1, queueVis));
     flightsHeard = flights;
     // Always some light in the air (Camera view too), fuller while the layers fly and the picture forms.
     const particleAmount = (settings.roomParticles ?? 0.7) * Math.max(viewMode === 'hand' ? 0.5 + 0.5 * queueVis : 0.4 + 0.6 * queueVis, formation)
@@ -1440,7 +1488,7 @@ export function createGalleryVfx(
     renderer.render(scene, camera);
 
     hudTimer += dt;
-    if (hudTimer >= 0.1) {
+    if (hudTimer >= 0.1 && !calibrating) {
       hudTimer = 0;
       container.dataset.pictureHide = pictureHide.toFixed(2);
       container.dataset.cameraPos = camera.position.toArray().map((v) => v.toFixed(2)).join(',');
@@ -1516,10 +1564,11 @@ export function createGalleryVfx(
         if (blob) resolve(blob); else reject(new Error('Could not prepare the scan picture.'));
       }, 'image/png'));
     },
-    async warmUp() {
+    async warmUp(options) {
       await mediaQueue.warmUp(renderer, scene, camera);
       renderer.render(scene, camera);
       await new Promise<void>((resolve) => requestAnimationFrame(() => { resolve(); }));
+      if (options?.measure) await calibrate();
     },
     focusWallMessage,
     updateSettings(next) {

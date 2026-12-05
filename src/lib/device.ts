@@ -25,8 +25,10 @@ function iosIsSmallOld(): boolean {
 export const PARTICLE_BUDGET: Record<PerfTier, number> = { low: 600, high: 1800 };
 
 export function pixelRatio(tier: PerfTier = perfTier()): number {
-  // Fast phones with 3× screens (recent iPhones, many Androids) get up to 2.5× for crisp pictures and text.
-  return Math.min(window.devicePixelRatio || 1, tier === 'low' ? 1.5 : 2.5);
+  // 2× at most: above that a large 3× phone screen draws 50% more pixels for little visible gain, and the
+  // see-through layers, smoke and particles then cannot keep a smooth frame rate. Sharpness comes from the
+  // full-resolution pictures; the gallery also measures the real phone while loading (see warmUp).
+  return Math.min(window.devicePixelRatio || 1, tier === 'low' ? 1.5 : 2);
 }
 
 export function isIOS(): boolean {

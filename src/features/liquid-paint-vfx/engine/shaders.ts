@@ -585,6 +585,15 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         if (uHasAlpha < 0.5) t.a = 1.0;
         return t;
       }
+      // The same, softened: one read from the texture's smaller (mipmap) versions. Out-of-focus look
+      // for the cost of a single sample, instead of averaging several reads.
+      vec4 mediaSoft(vec2 uv, float bias) {
+        vec2 c = mix(uCrop.xy, uCrop.zw, clamp(uv, 0.0, 1.0));
+        vec4 t = texture2D(uTex, clamp(c, uCrop.xy + 0.002, uCrop.zw - 0.002), bias);
+        if (uIsVideo > 0.5) t.rgb = toLinear(t.rgb);
+        if (uHasAlpha < 0.5) t.a = 1.0;
+        return t;
+      }
 
       void main() {
         if (uVisibility < 0.01) discard;
@@ -667,18 +676,14 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           pen = exp(-d * d) * (1.0 - typed) * (1.0 - smoothstep(0.95, 1.03, wr));
         }
 
-        vec4 tex = media(m);
-        tex.rgb = mix(tex.rgb, vec3(1.0, 0.97, 0.9), pen * 0.7);
-        // Depth of field: sharp at the front, softer the further back (echoes a touch softer still).
         // Depth focus: the middle of a layer stays sharp; only its edges go softly out of focus, more the
         // further back it is (echoes a touch softer all over), like a lens focused on the subject.
-        float edgeSoft = 1.0 - smoothstep(0.0, 0.16, max(min(m.x, 1.0 - m.x) < min(m.y, 1.0 - m.y) ? min(m.x, 1.0 - m.x) : min(m.y, 1.0 - m.y), 0.0));
+        float edgeDist = max(min(min(m.x, 1.0 - m.x), min(m.y, 1.0 - m.y)), 0.0);
+        float edgeSoft = 1.0 - smoothstep(0.0, 0.16, edgeDist);
         float depthAmt = smoothstep(0.25, 0.9, uProgress);
-        float dof = (uGhost > 0.0 ? 0.0035 : 0.0) + edgeSoft * (0.0015 + 0.0045 * depthAmt);
-        if (dof > 0.0006) {
-          vec2 dx = vec2(dof / max(uAspect, 0.2), 0.0), dy = vec2(0.0, dof);
-          tex = (tex * 2.0 + media(m + dx) + media(m - dx) + media(m + dy) + media(m - dy)) / 6.0;
-        }
+        float dof = (uGhost > 0.0 ? 1.4 : 0.0) + edgeSoft * (0.6 + 1.6 * depthAmt);
+        vec4 tex = dof > 0.15 ? mediaSoft(m, dof) : media(m);
+        tex.rgb = mix(tex.rgb, vec3(1.0, 0.97, 0.9), pen * 0.7);
         // Soft colour glitch, like a gentle RGB split: magenta and cyan fringes that live mostly at the
         // frame's edges. Echoes keep a light, slowly breathing split; the layer itself only shows it
         // softly as it appears and as it fades away. No sliced rows or jumps: never harsh.
@@ -717,8 +722,11 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         // The mask is deliberately much finer than the smoke, so it reads as particles,
         // not as a second wipe or a hard rectangular fade.
         float returnDust = smoothstep(0.62, 0.90, uProgress) * (1.0 - uGhost);
-        float grain = fbm4(floor(m * vec2(92.0 * max(uAspect, 1.0), 92.0)) + vec2(uSeed * 9.0, 4.7));
-        float cardRemain = 1.0 - smoothstep(grain - 0.14, grain + 0.14, returnDust);
+        float cardRemain = 1.0;
+        if (returnDust > 0.0) {
+          float grain = fbm4(floor(m * vec2(92.0 * max(uAspect, 1.0), 92.0)) + vec2(uSeed * 9.0, 4.7));
+          cardRemain = 1.0 - smoothstep(grain - 0.14, grain + 0.14, returnDust);
+        }
         mediaA *= cardRemain;
 
         // Smoke colour from the media at the nearest edge point (rectangles) or around the silhouette (cut-outs).
@@ -757,15 +765,19 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
             inkCol = clamp(mix(vec3(il), ic, 1.6) * 1.15, 0.0, 1.0); // a little richer, like wet ink
           #endif
         } else {
-          vec2 near = clamp(m + (warp - 0.5) * 0.05, 0.012, 0.988);
-          vec2 inward = normalize(vec2(0.5) - near + 0.0001);
-          #ifdef LOW_TIER
-            edgeCol = media(near + inward * 0.03).rgb;
-          #else
-            edgeCol = (media(near).rgb + media(near + inward * 0.035).rgb + media(near + inward * 0.08).rgb) / 3.0;
-          #endif
           float reach = 1.0 - smoothstep(0.0, 1.0, outside + (0.55 - smoke) * 0.55);
           aura = max(reach * (1.0 - inRect), (1.0 - edgeMask) * inRect);
+          edgeCol = tex.rgb;
+          // Only where the haze shows (the band round the edge): the middle of the layer skips these reads.
+          if (aura > 0.002) {
+            vec2 near = clamp(m + (warp - 0.5) * 0.05, 0.012, 0.988);
+            vec2 inward = normalize(vec2(0.5) - near + 0.0001);
+            #ifdef LOW_TIER
+              edgeCol = media(near + inward * 0.03).rgb;
+            #else
+              edgeCol = (media(near).rgb + media(near + inward * 0.035).rgb + media(near + inward * 0.08).rgb) / 3.0;
+            #endif
+          }
         }
         aura *= smoothstep(0.32, 0.72, smoke + 0.12) * smokeIn;
         // The haze must be gone before the quad ends on every side, or its border shows as a straight line.
@@ -809,6 +821,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
             float h3 = fract(sin((cycle + uSeed * 3.0 + fg * 5.0) * 3.17) * 9531.3);
             float on = step(0.4, h3);
             float pulse = sin(ph * 3.14159); pulse *= pulse;
+            // Same for every pixel of the layer: when this glow is off, skip its work entirely.
+            if (on * pulse < 0.02) continue;
             vec2 cpos = vec2(mix(-0.05, 1.05, h1), mix(-0.05, 1.05, h2));
             vec2 dd = (m - cpos) * vec2(uAspect / max(uAspect, 1.0), 1.0);
             float blob = exp(-dot(dd, dd) * mix(6.0, 14.0, h3)) * (0.7 + 0.6 * smoke) * pulse * on;
