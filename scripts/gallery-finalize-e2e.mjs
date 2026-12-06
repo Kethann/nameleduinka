@@ -283,6 +283,17 @@ try {
   await revealClick(page, 'button[aria-label="Remove Wall lamp from the room"]');
   await page.waitForFunction(() => document.querySelector('[data-decor-count]')?.dataset.decorCount === '5');
   assert.equal(await decorCount(), 5);
+  // Frame design: finish, no mat, then a copy beside it (same picture, saved once).
+  const pickDecor = (n) => page.$$eval('[aria-label="Room decoration"] .lpv-layer-pick', (els, i) => els[i].click(), n);
+  await pickDecor(0);
+  await revealClick(page, '.lpv-decor [aria-label="Finish"] button::-p-text(Walnut)');
+  await revealClick(page, '.lpv-decor [aria-label="Mat"] button::-p-text(None)');
+  await revealClick(page, '.lpv-decor-dup');
+  await page.waitForFunction(() => document.querySelector('[data-decor-count]')?.dataset.decorCount === '6');
+  // Wall text with real depth, and a brick wall.
+  await pickDecor(2);
+  await revealClick(page, '.lpv-decor [aria-label="Text look"] button::-p-text(3D letters)');
+  await revealClick(page, '.lpv-chip::-p-text(Brick)');
   await page.$eval('.lpv-decor', (el) => el.scrollIntoView());
   await page.waitForSelector('.lpv-toast', { hidden: true });
   await page.screenshot({ path: '.e2e/room-decor-creator-phone.png' });
@@ -295,11 +306,16 @@ try {
   assert((await readDrafts())[0].sizes.includes(fs.statSync('public/demo/photo/picture.jpg').size), 'The replaced picture is what gets saved');
   const decorSaved = (await readDrafts())[0];
   assert.deepEqual(decorSaved.poster.gallery.settings.roomDecor.map((d) => [d.kind, d.image ?? null, d.wall]),
-    [['frame', 0, 'back'], ['cutout', 1, 'back'], ['text', null, 'back'], ['plant', null, 'back'], ['neon', null, 'left']]);
+    [['frame', 0, 'back'], ['cutout', 1, 'back'], ['text', null, 'back'], ['plant', null, 'back'], ['neon', null, 'left'], ['frame', 0, 'back']]);
+  const savedDecor = decorSaved.poster.gallery.settings.roomDecor;
+  assert.deepEqual([savedDecor[0].frame, savedDecor[0].mat, savedDecor[5].frame, savedDecor[5].mat], ['walnut', 'none', 'walnut', 'none']);
+  assert.notEqual(savedDecor[5].x, savedDecor[0].x, 'A copy sits beside the original, not on top of it');
+  assert.equal(savedDecor[2].textStyle, 'raised');
+  assert.equal(decorSaved.poster.gallery.settings.wallStyle, 'brick');
   assert.equal(decorSaved.poster.gallery.settings.roomDecor[4].size, 1.4);
   assert.equal(decorSaved.poster.gallery.decor.length, 2);
   for (const item of decorSaved.poster.gallery.decor) assert(decorSaved.files.includes(item.src), 'Every decor picture is saved with the project');
-  console.log('PASS: room decoration (framed picture, PNG, text, objects) adds in one click, removes with ×, and saves with its pictures');
+  console.log('PASS: room decoration (framed picture, PNG, text, objects) adds in one click, removes with ×, frame design, copies, 3D text and wall texture save with its pictures');
   console.log('PASS: individual artwork/video/photo transforms and smoke settings save/reopen; reset and layer removal preserve the remaining placements');
   await page.click('[aria-label="Pause timeline"]');
   await page.$eval('[aria-label="Timeline scrubber"]', (el) => {
@@ -342,9 +358,18 @@ try {
   await page.waitForSelector('.lpv-toast', { hidden: true });
   assert.equal(await page.$eval('.lpv-root', (el) => el.dataset.experienceId), first.id);
   assert.equal(await page.$('.lpv-director'), null);
-  assert.equal(await page.$('input[type="file"]'), null);
+  // No creator uploads in the viewer; only the corner "upload another picture" button.
+  assert.equal(await page.$('input[type="file"]:not([aria-label="Another picture to experience"])'), null);
   await page.screenshot({ path: '.e2e/gallery-finalized-viewer-hand.png' });
+  // The bulb beside Play turns the room lights on at once (no dimming) and back off; Camera view has no bulb.
+  await page.click('.lpv-light-toggle');
+  await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.lightsOn === 'true');
+  assert.equal(await page.$eval('.lpv-light-toggle', (el) => el.getAttribute('aria-pressed')), 'true');
+  await page.click('.lpv-light-toggle');
+  await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.lightsOn === 'false');
   await chooseMode('Camera');
+  // (Camera view starts once the camera stream is live; the switch then goes away.)
+  await page.waitForSelector('.lpv-light-toggle', { hidden: true, timeout: 10000 });
   await page.waitForFunction(() => document.querySelector('.lpv-canvas-host')?.dataset.roomVisible === 'false');
   await page.screenshot({ path: '.e2e/gallery-finalized-viewer-camera.png' });
   for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {

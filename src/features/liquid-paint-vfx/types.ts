@@ -4,7 +4,7 @@ import { DEFAULT_MEDIA_PLACEMENT } from '../../content/gallerySettings';
 /** A text layer in the creator. `id` is session-only; the saved form is GalleryText. */
 export interface TextLayer extends GalleryText { id: string }
 export type ArtworkPreset = 'portrait' | 'crimson' | 'floral';
-export type WallStyle = 'plaster' | 'concrete' | 'dark-museum';
+export type WallStyle = 'plaster' | 'concrete' | 'dark-museum' | 'brick' | 'wood' | 'grid';
 export type PaintFinish = 'wet-acrylic' | 'oil-impasto' | 'gouache';
 export type ExtractionOrder = 'painterly' | 'radial-snap';
 export type CameraPreset = 'hero' | 'side-depth' | 'wall-splashes' | 'front-canvas';

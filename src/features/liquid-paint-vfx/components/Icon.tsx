@@ -22,6 +22,7 @@ const PATHS = {
   replay: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4h4',
   home: 'M4 11l8-6.5 8 6.5M6.5 9.5V19h11V9.5M10 19v-5h4v5',
   rewind: 'M11 7l-6 5 6 5zM19 7l-6 5 6 5z',
+  bulb: 'M9.5 18h5M10.5 21h3M12 3a6.5 6.5 0 0 0-3.7 11.85c.43.3.7.8.7 1.33V16.5h6v-.32c0-.53.27-1.03.7-1.33A6.5 6.5 0 0 0 12 3z',
 } as const;
 export type IconName = keyof typeof PATHS;
 

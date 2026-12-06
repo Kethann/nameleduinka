@@ -9,9 +9,9 @@ import { CloudPublishing } from './components/CloudPublishing';
 import { EditHistory } from '../../content/editHistory';
 import { finalizeGallery } from '../../content/finalizeGallery';
 import { removeFromOrder } from '../../content/layerOrder';
-import type { GalleryText, GalleryViewMode, RoomDecorKind } from '../../content/gallerySettings';
+import type { GalleryText, GalleryViewMode, RoomDecorKind, RoomDecorWall } from '../../content/gallerySettings';
 import { DEFAULT_MEDIA_PLACEMENT } from '../../content/gallerySettings';
-import { newDecor } from '../../content/roomDecor';
+import { arrangePhotoWall, newDecor, type PhotoWallLayout } from '../../content/roomDecor';
 import { CameraScanOverlay } from './components/CameraScanOverlay';
 import { GalleryModeSwitch } from './components/GalleryModeSwitch';
 import { WelcomeArtwork } from './components/WelcomeArtwork';
@@ -138,6 +138,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
   const [savedId, setSavedId] = useState<string>();
   const [title, setTitle] = useState('My gallery');
   const [defaultMode, setDefaultMode] = useState<GalleryViewMode>('camera');
+  /** Viewer: room lights switched on with the bulb (no dimming while layers play). */
+  const [lightsOn, setLightsOn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState('Finalize to save what viewers will experience.');
   const [scanPicture, setScanPicture] = useState('');
@@ -240,6 +242,30 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       showToast(kind === 'frame' ? 'Framed picture added to the room' : 'Picture added to the wall');
     } catch (error) { showToast(error instanceof Error ? error.message : 'Could not add that picture'); }
   }, [handleChangeSettings, showToast]);
+  /** Several photos at once: each gets a frame in its own shape, and all framed pictures are hung as a photo wall. */
+  const handleAddPhotoWall = useCallback(async (files: File[], layout: PhotoWallLayout, wall: RoomDecorWall) => {
+    const pictures = files.filter((file) => file.type.startsWith('image/')).slice(0, 24);
+    if (!pictures.length) { showToast('Choose pictures (PNG, JPG or WebP).'); return; }
+    const added: PhotoFrame[] = [];
+    // One at a time, so a phone never decodes many big photos at once.
+    for (const file of pictures) {
+      try { added.push(await fileToPhotoFrame(file)); } catch { /* a broken file is skipped; the rest still hang */ }
+    }
+    if (!added.length) { showToast('Could not open those pictures'); return; }
+    const images = [...decorFramesRef.current, ...added];
+    decorFramesRef.current = images; setDecorFrames(images);
+    controllerRef.current?.setDecorImages(images);
+    const decor = editState.current.settings.roomDecor;
+    // New frames take the look of the frames already there, so the wall matches.
+    const look = decor.find((d) => d.kind === 'frame');
+    const start = images.length - added.length;
+    const fresh = added.map((_, i) => newDecor('frame', decor, { image: start + i, wall,
+      ...(look ? { frame: look.frame, frameWidth: look.frameWidth, mat: look.mat, depth: look.depth, color: look.color } : {}) }));
+    const aspects = images.map((p) => p.image.naturalWidth / Math.max(1, p.image.naturalHeight));
+    handleChangeSettings({ roomDecor: arrangePhotoWall([...decor, ...fresh], aspects, layout, wall) });
+    const skipped = files.length - added.length;
+    showToast(`${added.length} photo${added.length === 1 ? '' : 's'} hung on the wall${skipped ? ` (${skipped} skipped)` : ''}`);
+  }, [handleChangeSettings, showToast]);
   // Creator: decoration can be dragged, pinched and turned right in the 3D view.
   useEffect(() => {
     if (!creator) return;
@@ -254,6 +280,12 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     });
     return () => controller?.setDecorEditing(null);
   }, [creator, handleChangeSettings]);
+  // The viewer's light switch, also kept when a new experience opens.
+  useEffect(() => { controllerRef.current?.setLightsOn(lightsOn); }, [lightsOn, opened, scanning]);
+  // The item being edited is outlined in the 3D view, with a corner handle to resize it.
+  useEffect(() => {
+    if (creator) controllerRef.current?.setDecorSelected(decorSelected);
+  }, [creator, decorSelected]);
   const handleAddDecor = useCallback((kind: Exclude<RoomDecorKind, 'frame' | 'cutout'>) => {
     const decor = editState.current.settings.roomDecor;
     handleChangeSettings({ roomDecor: [...decor, newDecor(kind, decor)] });
@@ -628,6 +660,9 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     finally { pack?.release(); setSaving(false); }
   };
   const openScanner = () => { if (!saving) { view.stop(); setScanning(true); } };
+  // Viewer corner buttons: scan starts the camera straight away; upload matches the chosen picture.
+  const scanAnother = () => { if (!saving && !scanning) { setMatchFile(undefined); setAutoCamera(true); openScanner(); } };
+  const uploadAnother = (file: File) => { if (!saving && !scanning) { setAutoCamera(false); setMatchFile(file); openScanner(); } };
   const removeProject = async () => {
     if (!projectSelection || saving) return;
     const draft = savedDrafts.find((d) => d.id === projectSelection);
@@ -724,8 +759,11 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         onReplay={() => { controllerRef.current?.replay(); setHud((h) => ({ ...h, playing: true, holding: false, progress: 0 })); }}
         onReturnPaint={() => controllerRef.current?.triggerReturnPaint()}
         onExtractPaint={() => controllerRef.current?.triggerExtractPaint()}
-        onOpenScanner={openScanner}
+        onOpenScanner={creator ? openScanner : scanAnother}
+        onUploadPicture={creator ? undefined : uploadAnother}
         onHome={onHome}
+        lightsOn={lightsOn}
+        onToggleLights={!creator && view.mode === 'hand' && settings.display !== 'object' ? () => setLightsOn((on) => !on) : undefined}
       />}
 
       {creator && <VfxDirectorPanel
@@ -755,6 +793,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         onClearLayers={handleClearLayers}
         onAddDecorPicture={(file, kind) => { void handleAddDecorPicture(file, kind); }}
         onAddDecor={handleAddDecor}
+        onAddPhotoWall={(files, layout, wall) => { void handleAddPhotoWall(files, layout, wall); }}
         decorPictures={decorFrames}
         decorSelected={decorSelected}
         onSelectDecor={setDecorSelected}

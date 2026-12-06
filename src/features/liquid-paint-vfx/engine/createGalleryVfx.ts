@@ -73,11 +73,73 @@ const FLOOR_SPLASH_COUNT = 18;
 const SPLASH_COUNT = WALL_SPLASH_COUNT + FLOOR_SPLASH_COUNT; // 42
 const SPLATTER_COUNT = LOW_TIER ? 2400 : 6000;
 
-const WALL_PRESETS: Record<WallStyle, { color: number; roughness: number; ambient: number; bg: number }> = {
+const WALL_PRESETS: Record<WallStyle, { color: number; roughness: number; ambient: number; bg: number; texture?: 'brick' | 'wood' | 'grid' }> = {
   plaster: { color: 0xe6e1d8, roughness: 0.88, ambient: 0.72, bg: 0xded9d0 },
   concrete: { color: 0x8d9196, roughness: 0.92, ambient: 0.64, bg: 0x7b8086 },
   'dark-museum': { color: 0x22262e, roughness: 0.86, ambient: 0.52, bg: 0x161920 },
+  brick: { color: 0xffffff, roughness: 0.93, ambient: 0.6, bg: 0x3a2722, texture: 'brick' },
+  wood: { color: 0xffffff, roughness: 0.7, ambient: 0.6, bg: 0x2e2118, texture: 'wood' },
+  grid: { color: 0xffffff, roughness: 0.85, ambient: 0.7, bg: 0xd9d8d4, texture: 'grid' },
 };
+
+/** Wall textures drawn once on a small canvas (no downloads): brick, wood panels, or a wire display grid. */
+function createWallTexture(kind: 'brick' | 'wood' | 'grid'): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;
+  const ctx = c.getContext('2d')!;
+  // A fixed pseudo-random sequence, so every viewer sees the same wall.
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  if (kind === 'brick') {
+    ctx.fillStyle = '#8f8478'; ctx.fillRect(0, 0, 512, 512); // mortar
+    const bw = 64; const bh = 32;
+    for (let row = 0; row < 16; row++) {
+      const off = row % 2 ? bw / 2 : 0;
+      for (let col = -1; col < 9; col++) {
+        const x = col * bw + off; const y = row * bh;
+        const r = 128 + rnd() * 40; const g = 58 + rnd() * 22; const b = 44 + rnd() * 16;
+        ctx.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`;
+        ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
+        for (let k = 0; k < 14; k++) { // a little grit on each brick
+          ctx.fillStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '255,230,210'},${0.05 + rnd() * 0.07})`;
+          ctx.fillRect(x + 2 + rnd() * (bw - 8), y + 2 + rnd() * (bh - 8), 2 + rnd() * 5, 1 + rnd() * 3);
+        }
+      }
+    }
+  } else if (kind === 'wood') {
+    const pw = 64;
+    for (let i = 0; i < 8; i++) {
+      const shade = rnd() * 26 - 13;
+      ctx.fillStyle = `rgb(${(96 + shade) | 0},${(64 + shade * 0.7) | 0},${(42 + shade * 0.5) | 0})`;
+      ctx.fillRect(i * pw, 0, pw, 512);
+      ctx.strokeStyle = 'rgba(30,16,8,0.16)'; ctx.lineWidth = 1;
+      for (let g = 0; g < 9; g++) {
+        const gx = i * pw + 4 + rnd() * (pw - 8);
+        ctx.beginPath(); ctx.moveTo(gx, 0);
+        for (let y = 0; y <= 512; y += 32) ctx.lineTo(gx + Math.sin(y * 0.02 + g) * 2.5, y);
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(20,10,5,0.55)'; ctx.fillRect(i * pw, 0, 2, 512); // the gap between panels
+    }
+  } else {
+    ctx.fillStyle = '#ecebe7'; ctx.fillRect(0, 0, 512, 512);
+    // Black wire grid like a shop display wall, with a faint shadow so it stands off the wall.
+    for (const [colour, shift] of [['rgba(0,0,0,0.12)', 2], ['#26262a', 0]] as const) {
+      ctx.strokeStyle = colour; ctx.lineWidth = 2;
+      for (let i = 0; i <= 512; i += 32) {
+        ctx.beginPath(); ctx.moveTo(i + shift, 0); ctx.lineTo(i + shift, 512); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i + shift); ctx.lineTo(512, i + shift); ctx.stroke();
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(5, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
 
 const FINISH_GLOSS: Record<PaintFinish, number> = {
   'wet-acrylic': 1.0,
@@ -247,6 +309,10 @@ export interface GalleryVfxController {
   setPictureDepth: (url: string | null) => void;
   /** Creator only: lets decoration be dragged, pinched and turned in the 3D view. Null turns it off. */
   setDecorEditing: (handlers: DecorEditHandlers | null) => void;
+  /** Creator only: outline the decoration being edited (with its resize handle). */
+  /** Viewer: switch the room lights on (no dimming) or back to the creator's lighting. */
+  setLightsOn: (on: boolean) => void;
+  setDecorSelected: (index: number | null) => void;
   useDemoReel: () => void;
   setPlaying: (playing: boolean) => void;
   /** True while the timeline runs (not paused, not holding). */
@@ -322,6 +388,9 @@ export function createGalleryVfx(
   controls.minPolarAngle = Math.PI * 0.22;
 
   let userDragging = false;
+  /** Viewer: room lights switched on with the bulb button (overrides the dim while layers play). */
+  let lightsOn = false;
+  let lightsSwitchedAt = 0;
   /** Camera view lost the picture with no gyroscope: hold the last real pose until the user drags. */
   let heldPose = false;
   let messageFocused = false;
@@ -375,12 +444,19 @@ export function createGalleryVfx(
   scene.add(roomGroup);
 
   const plasterTex = createPlasterTexture();
+  // Made only when chosen, then kept for switching back and forth.
+  const wallTextures = new Map<'brick' | 'wood' | 'grid', THREE.CanvasTexture>();
+  const wallTexture = (kind: 'brick' | 'wood' | 'grid') => {
+    let tex = wallTextures.get(kind);
+    if (!tex) { tex = createWallTexture(kind); wallTextures.set(kind, tex); }
+    return tex;
+  };
   const oakTex = createOakFloorTexture();
   const linenTex = createLinenTexture();
 
   const wallMat = new THREE.MeshStandardMaterial({
     color: wallPreset.color,
-    map: plasterTex,
+    map: wallPreset.texture ? wallTexture(wallPreset.texture) : plasterTex,
     roughness: wallPreset.roughness,
     metalness: 0.02,
   });
@@ -394,7 +470,7 @@ export function createGalleryVfx(
   // The creator's decoration lives in the scene (not the room group), so it stays around the picture in Camera view too.
   // Sharper on strong devices, lighter on phones and older tablets.
   const roomDecor = new RoomDecorLayer(LOW_TIER ? 2 : Math.min(8, renderer.capabilities.getMaxAnisotropy()),
-    Math.min(LOW_TIER ? 1024 : 2048, renderer.capabilities.maxTextureSize));
+    Math.min(LOW_TIER ? 1024 : 2048, renderer.capabilities.maxTextureSize), LOW_TIER);
   scene.add(roomDecor.group);
   roomDecor.setDecor(settings.roomDecor ?? []);
   const syncDecorCount = () => { container.dataset.decorCount = String(roomDecor.count); };
@@ -412,6 +488,8 @@ export function createGalleryVfx(
   type DecorDrag = {
     index: number; start: RoomDecor; item: RoomDecor; startHit: { wall: RoomDecor['wall']; x: number; y: number } | null;
     pinch: { dist: number; angle: number; size: number; rotation: number } | null;
+    /** Dragging the corner handle: the size follows the pointer's distance from the item's centre on screen. */
+    resize: { cx: number; cy: number; dist: number; size: number } | null;
   };
   let decorDrag: DecorDrag | null = null;
   const aimAt = (clientX: number, clientY: number) => {
@@ -439,10 +517,76 @@ export function createGalleryVfx(
     return a && b ? { dist: Math.hypot(b.x - a.x, b.y - a.y), angle: Math.atan2(b.y - a.y, b.x - a.x) } : null;
   };
   const wrapDeg = (deg: number) => ((((deg + 180) % 360) + 360) % 360) - 180;
+  // ---- No overlaps: an item that is added, copied, moved to another wall or dropped slides to the nearest
+  // free spot on its wall, clear of the other items and of the main picture (measured from what is really built).
+  const DECOR_GAP = 0.06;
+  type Rect = { x0: number; x1: number; y0: number; y1: number };
+  const rectOn = (wall: RoomDecor['wall'], box: THREE.Box3): Rect => (wall === 'back'
+    ? { x0: box.min.x, x1: box.max.x, y0: box.min.y, y1: box.max.y }
+    : { x0: box.min.z, x1: box.max.z, y0: box.min.y, y1: box.max.y });
+  const hits = (a: Rect, b: Rect) => a.x0 < b.x1 + DECOR_GAP && b.x0 < a.x1 + DECOR_GAP && a.y0 < b.y1 + DECOR_GAP && b.y0 < a.y1 + DECOR_GAP;
+  /** Where an item at `item` would be free of overlaps (only x/y change), or null when it already is. */
+  const freeSpotFor = (index: number, item: RoomDecor): { x: number; y: number } | null => {
+    if (!item.visible) return null;
+    const box = roomDecor.bounds(index);
+    if (!box) return null;
+    const me = rectOn(item.wall, box);
+    const others: Rect[] = [];
+    settings.roomDecor.forEach((d, i) => {
+      if (i === index || !d.visible || d.wall !== item.wall) return;
+      const b = roomDecor.bounds(i);
+      if (b) others.push(rectOn(d.wall, b));
+    });
+    if (item.wall === 'back' && roomGroup.visible && frameGroup.visible) {
+      const art = new THREE.Box3().setFromObject(frameGroup);
+      if (!art.isEmpty()) others.push(rectOn('back', art));
+    }
+    if (!others.some((o) => hits(me, o))) return null;
+    // World units per step of the item's wall coordinates (see decorPose).
+    const ux = item.wall === 'back' ? ROOM.width / 2 - 0.45 : ROOM.depth / 2 - 0.6;
+    const uy = ROOM.height / 2 - 0.35;
+    const sign = item.wall === 'left' ? -1 : 1; // on the left wall, "across" runs against world z
+    const floorOnly = item.kind === 'plant';
+    let best: { x: number; y: number; d: number } | null = null;
+    const step = 0.08;
+    for (let ring = 1; ring <= 60 && !best; ring++) {
+      for (let gx = -ring; gx <= ring; gx++) for (let gy = -ring; gy <= ring; gy++) {
+        if (Math.max(Math.abs(gx), Math.abs(gy)) !== ring || (floorOnly && gy !== 0)) continue;
+        const dx = gx * step; const dy = gy * step;
+        const x = item.x + (sign * dx) / ux; const y = floorOnly ? item.y : item.y + dy / uy;
+        if (x < -1 || x > 1 || y < -1 || y > 1) continue;
+        const moved = { x0: me.x0 + dx, x1: me.x1 + dx, y0: me.y0 + dy, y1: me.y1 + dy };
+        if (others.some((o) => hits(moved, o))) continue;
+        const d = dx * dx + dy * dy;
+        if (!best || d < best.d) best = { x, y, d };
+      }
+    }
+    return best ? { x: Math.round(best.x * 1000) / 1000, y: Math.round(best.y * 1000) / 1000 } : null;
+  };
+  /** Creator only: move the given items clear of the others, and save the new spots. */
+  const settleDecor = (indices: number[]) => {
+    if (!decorEdit) return;
+    for (const index of indices) {
+      const item = settings.roomDecor[index];
+      if (!item) continue;
+      const spot = freeSpotFor(index, item);
+      if (!spot) continue;
+      const next = { ...item, ...spot };
+      settings.roomDecor = settings.roomDecor.map((d, i) => (i === index ? next : d));
+      roomDecor.place(index, next);
+      roomDecor.setDecor(settings.roomDecor);
+      decorEdit.onChange(index, spot);
+    }
+  };
+
   const endDecorDrag = () => {
     if (!decorDrag) return;
     const { index, start, item } = decorDrag;
     decorDrag = null;
+    // Dropped on top of something: slide to the nearest free spot.
+    roomDecor.place(index, item);
+    const spot = freeSpotFor(index, item);
+    if (spot) { item.x = spot.x; item.y = spot.y; roomDecor.place(index, item); }
     controls.enabled = true;
     renderer.domElement.style.cursor = '';
     const patch: Partial<RoomDecor> = {};
@@ -455,22 +599,34 @@ export function createGalleryVfx(
     if (decorDrag) {
       // A second finger on the item: pinch to resize, twist to turn.
       const p = pinchOf();
-      if (p) decorDrag.pinch = { ...p, size: decorDrag.item.size, rotation: decorDrag.item.rotation };
+      if (p) { decorDrag.pinch = { ...p, size: decorDrag.item.size, rotation: decorDrag.item.rotation }; decorDrag.resize = null; }
       event.stopImmediatePropagation();
       return;
     }
     if (decorPointers.size > 1) return;
     aimAt(event.clientX, event.clientY);
+    const onHandle = roomDecor.pickHandle(decorRay);
     const index = roomDecor.pick(decorRay);
     const start = index === null ? undefined : settings.roomDecor[index];
     if (index === null || !start) return;
+    let resize: DecorDrag['resize'] = null;
+    if (onHandle) {
+      const centre = roomDecor.centreOf(index);
+      if (centre) {
+        const r = renderer.domElement.getBoundingClientRect();
+        centre.project(camera);
+        const cx = r.left + (centre.x * 0.5 + 0.5) * r.width;
+        const cy = r.top + (-centre.y * 0.5 + 0.5) * r.height;
+        resize = { cx, cy, dist: Math.max(8, Math.hypot(event.clientX - cx, event.clientY - cy)), size: start.size };
+      }
+    }
     // The item takes the gesture; the room view must not orbit at the same time.
     event.stopImmediatePropagation();
     event.preventDefault();
     controls.enabled = false;
     renderer.domElement.setPointerCapture?.(event.pointerId);
-    renderer.domElement.style.cursor = 'grabbing';
-    decorDrag = { index, start: { ...start }, item: { ...start }, startHit: wallUnder(event.clientX, event.clientY, start.wall), pinch: null };
+    renderer.domElement.style.cursor = resize ? 'nwse-resize' : 'grabbing';
+    decorDrag = { index, start: { ...start }, item: { ...start }, startHit: wallUnder(event.clientX, event.clientY, start.wall), pinch: null, resize };
     decorEdit.onSelect(index);
   };
   const onDecorPointerMove = (event: PointerEvent) => {
@@ -479,14 +635,17 @@ export function createGalleryVfx(
     if (!decorDrag) {
       if (event.pointerType === 'mouse' && !event.buttons) {
         aimAt(event.clientX, event.clientY);
-        renderer.domElement.style.cursor = roomDecor.pick(decorRay) === null ? '' : 'grab';
+        renderer.domElement.style.cursor = roomDecor.pickHandle(decorRay) ? 'nwse-resize' : roomDecor.pick(decorRay) === null ? '' : 'grab';
       }
       return;
     }
     event.stopImmediatePropagation();
     const drag = decorDrag;
     const p = pinchOf();
-    if (drag.pinch && p) {
+    if (drag.resize && !drag.pinch) {
+      const d = Math.hypot(event.clientX - drag.resize.cx, event.clientY - drag.resize.cy);
+      drag.item.size = THREE.MathUtils.clamp(Math.round(drag.resize.size * (d / drag.resize.dist) * 100) / 100, 0.2, 3);
+    } else if (drag.pinch && p) {
       drag.item.size = THREE.MathUtils.clamp(Math.round(drag.pinch.size * (p.dist / Math.max(1, drag.pinch.dist)) * 100) / 100, 0.2, 3);
       drag.item.rotation = Math.round(wrapDeg(drag.pinch.rotation - THREE.MathUtils.radToDeg(p.angle - drag.pinch.angle)));
     } else if (!drag.pinch) {
@@ -511,6 +670,7 @@ export function createGalleryVfx(
     // One finger left after a pinch: keep the new size and turn, carry on moving from here.
     const rest = [...decorPointers.values()][0]!;
     decorDrag.pinch = null;
+    decorDrag.resize = null;
     decorDrag.start = { ...decorDrag.item };
     decorDrag.startHit = wallUnder(rest.x, rest.y, decorDrag.item.wall);
   };
@@ -1003,6 +1163,8 @@ export function createGalleryVfx(
     const p = WALL_PRESETS[style];
     wallMat.color.setHex(p.color);
     wallMat.roughness = p.roughness;
+    const map = p.texture ? wallTexture(p.texture) : plasterTex;
+    if (wallMat.map !== map) { wallMat.map = map; wallMat.needsUpdate = true; }
     background.setHex(p.bg);
     if (scene.fog instanceof THREE.Fog) scene.fog.color.setHex(p.bg);
   };
@@ -1264,11 +1426,14 @@ export function createGalleryVfx(
     // black while layers play. The picture keeps its spotlight so it still reads in the dark room.
     const hand = viewMode === 'hand' && !objectShown;
     // As the eye sees it: the slider is perceived brightness, so 30% looks dim rather than half lit.
-    const lightsBase = hand ? Math.pow(settings.roomLights ?? 0.3, 2.2) : 1;
-    const playDim = viewMode === 'hand' && settings.dimRoomDuringVideo ? THREE.MathUtils.lerp(1.0, 0.05, queueVis) : 1.0;
+    // The viewer's bulb button: lights on means a comfortably lit room and no dimming while layers play.
+    const lightsBase = hand ? Math.pow(lightsOn ? Math.max(settings.roomLights ?? 0.3, 0.8) : (settings.roomLights ?? 0.3), 2.2) : 1;
+    const playDim = viewMode === 'hand' && settings.dimRoomDuringVideo && !lightsOn ? THREE.MathUtils.lerp(1.0, 0.05, queueVis) : 1.0;
     const targetDim = lightsBase * playDim;
-    roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * 4.5));
-    pictureLight = THREE.MathUtils.lerp(pictureLight, playDim, Math.min(1, dt * 4.5));
+    // A switch flips quickly (about a third of a second); the dim during layers stays slow and soft.
+    const lightRate = lightsSwitchedAt && performance.now() - lightsSwitchedAt < 900 ? 9 : 4.5;
+    roomDimFactor = THREE.MathUtils.lerp(roomDimFactor, targetDim, Math.min(1, dt * lightRate));
+    pictureLight = THREE.MathUtils.lerp(pictureLight, playDim, Math.min(1, dt * lightRate));
 
     const wp = WALL_PRESETS[settings.wallStyle];
     hemiLight.intensity = wp.ambient * roomDimFactor;
@@ -1661,7 +1826,15 @@ export function createGalleryVfx(
         mediaQueue.setPlacements(settings.videoPlacements, settings.photoPlacements, settings.textPlacements);
       }
       if (next.layerOrder) mediaQueue.setLayerOrder(settings.layerOrder);
-      if ('roomDecor' in next) { settings.roomDecor = next.roomDecor ?? []; roomDecor.setDecor(settings.roomDecor); syncDecorCount(); }
+      if ('roomDecor' in next) {
+        const before = settings.roomDecor;
+        settings.roomDecor = next.roomDecor ?? [];
+        roomDecor.setDecor(settings.roomDecor);
+        syncDecorCount();
+        // New items (added or copied) and items sent to another wall find a free spot of their own.
+        const moved = settings.roomDecor.map((d, i) => (i >= before.length || before[i]!.wall !== d.wall || (!before[i]!.visible && d.visible) ? i : -1)).filter((i) => i >= 0);
+        if (moved.length && settings.roomDecor.length >= before.length) window.setTimeout(() => settleDecor(moved), 0);
+      }
       if (messageFocused && next.messageSide) focusWallMessage();
       if (['wallMessage', 'messageSide', 'messageInk', 'messageSize', 'wallStyle'].some((key) => key in next)) {
         wallMessage.update(settings);
@@ -1775,9 +1948,13 @@ export function createGalleryVfx(
 
     setDecorEditing(handlers) {
       decorEdit = handlers;
-      if (!handlers) { endDecorDrag(); decorPointers.clear(); }
+      if (!handlers) { endDecorDrag(); decorPointers.clear(); roomDecor.setSelected(null); }
     },
 
+    setDecorSelected(index: number | null) {
+      // Only while editing in the creator: the viewer never shows an outline.
+      roomDecor.setSelected(decorEdit ? index : null);
+    },
     setDecorImages(frames: PhotoFrame[]) {
       roomDecor.setImages(frames.map((frame) => frame.image));
       syncDecorCount();
@@ -1790,6 +1967,12 @@ export function createGalleryVfx(
 
     isPlaying() { return playing && !holding; },
 
+    setLightsOn(on: boolean) {
+      if (on === lightsOn) return;
+      lightsOn = on;
+      lightsSwitchedAt = performance.now();
+      container.dataset.lightsOn = String(on);
+    },
     setPlaying(p: boolean) {
       mediaQueue.setPlaying(p);
       playing = p;
@@ -1867,6 +2050,7 @@ export function createGalleryVfx(
       analyzed.layerTexture.dispose();
 
       plasterTex.dispose();
+      for (const tex of wallTextures.values()) tex.dispose();
       oakTex.dispose();
       linenTex.dispose();
       envTex.dispose();

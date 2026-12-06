@@ -93,6 +93,17 @@ try {
     const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth;
   }));
   await page.screenshot({ path: '.e2e/gallery-viewer-phone.png' });
+  // The small corner buttons stay on screen and do not cover the playback controls.
+  for (const label of ['Scan another picture', 'Upload another picture']) assert(await page.$eval(`[aria-label="${label}"]`, (el) => {
+    const r = el.getBoundingClientRect(); const bar = document.querySelector('.lpv-viewer-playback').getBoundingClientRect();
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom < bar.top && r.width >= 44;
+  }), `${label} is reachable in the corner`);
+  // Upload another picture from the corner: it is matched and prepared like a scan.
+  await (await page.$('input[aria-label="Another picture to experience"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));
+  await status('Ready to experience');
+  await click('Experience it');
+  await page.waitForSelector('.lpv-scan-backdrop', { hidden: true }).catch(async (e) => { await page.screenshot({ path: '.e2e/upload-another-fail.png' }); throw e; });
+  await page.waitForSelector('.lpv-viewer-quick');
   await click('Home'); await page.waitForSelector('.lpv-start');
   assert.equal(await page.$('canvas'), null, 'Home releases the experience renderer');
   await (await page.$('input[aria-label="Upload image"]')).uploadFile(path.resolve('public/content/ember-night/poster.png'));

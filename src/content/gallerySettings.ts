@@ -33,7 +33,14 @@ export const roomDecorSchema = z.object({
   text: z.string().max(ROOM_DECOR_TEXT_LENGTH).default(''),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#f4eadb'),
   /** Frame finish for framed pictures; text style for wall text. */
-  frame: z.enum(['black', 'wood', 'gold', 'white']).default('black'),
+  frame: z.enum(['black', 'wood', 'walnut', 'gold', 'silver', 'white', 'colour']).default('black'),
+  /** Framed pictures: moulding width (0 thin .. 1 wide), the mat round the picture, and how deep the box stands. */
+  frameWidth: range(0, 1).default(0.4),
+  mat: z.enum(['none', 'white', 'cream', 'black']).default('white'),
+  /** Depth of a frame's box or of raised / lit letters (0 shallow .. 1 deep). */
+  depth: range(0, 1).default(0.4),
+  /** Wall text look: flat paint, raised 3D letters, a neon tube, or a lit sign (raised letters with a glowing face). */
+  textStyle: z.enum(['flat', 'raised', 'neon', 'lit']).default('flat'),
   font: z.enum(['serif', 'sans', 'script']).default('serif'),
   wall: z.enum(['back', 'left', 'right']).default('back'),
   /** Across the wall (-1 left edge .. 1 right edge, as you face it) and height (-1 floor .. 1 ceiling). */
@@ -82,7 +89,7 @@ export const gallerySettingsSchema = z.object({
   messageInk: z.enum(['auto', 'red', 'blue']),
   messageSize: range(0.4, 3),
   artworkPreset: z.enum(['portrait', 'crimson', 'floral']),
-  wallStyle: z.enum(['plaster', 'concrete', 'dark-museum']),
+  wallStyle: z.enum(['plaster', 'concrete', 'dark-museum', 'brick', 'wood', 'grid']),
   paintFinish: z.enum(['wet-acrylic', 'oil-impasto', 'gouache']),
   extractionOrder: z.enum(['painterly', 'radial-snap']),
   cameraPreset: z.enum(['hero', 'side-depth', 'wall-splashes', 'front-canvas']),

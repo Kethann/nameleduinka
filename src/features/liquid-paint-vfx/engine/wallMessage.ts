@@ -36,7 +36,7 @@ export class WallMessage {
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const inks = { auto: settings.wallStyle === 'dark-museum' ? '#f4eadb' : '#303039', red: '#b73e47', blue: '#486bc4' };
+    const inks = { auto: ['dark-museum', 'brick', 'wood'].includes(settings.wallStyle) ? '#f4eadb' : '#303039', red: '#b73e47', blue: '#486bc4' };
     ctx.fillStyle = inks[settings.messageInk];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
