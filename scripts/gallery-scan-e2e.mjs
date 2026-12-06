@@ -55,7 +55,7 @@ try {
   await publicPage.reload({ waitUntil: 'networkidle0' });
   assert(await publicPage.$('.lpv-director'), 'Direct creator route survives reload on a website hostname');
   await publicPage.goto(new URL('/creator', publicUrl).href, { waitUntil: 'networkidle0' });
-  await publicPage.waitForSelector('.lpv-director');
+  await publicPage.waitForSelector('.lpv-creator-home');
   await publicPage.click('a[href="#/"]');
   await publicPage.waitForSelector('.lpv-start');
   assert.equal(await publicPage.$('a[href*="editor"]'), null);
@@ -128,7 +128,7 @@ try {
   await click('Home'); await page.waitForSelector('.lpv-start');
   await click('Scan image'); await page.waitForSelector('.lpv-scan-card');
   await click('Close'); await page.waitForSelector('.lpv-start');
-  await page.evaluate(() => { location.hash = '#/editor'; });
+  await page.evaluate(() => { location.hash = '#/editor/gallery'; });
   await page.waitForSelector('.lpv-director');
   assert(await page.$('input[type="file"]'), 'Creator retains upload tools');
   assert(await page.$('[aria-label="Timeline scrubber"]'));

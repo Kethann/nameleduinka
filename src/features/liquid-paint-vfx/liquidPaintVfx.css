@@ -1613,3 +1613,71 @@
 /* The bulb beside Play: glows warm when the room lights are on. */
 .lpv-light-toggle { min-width: 44px; justify-content: center; }
 .lpv-light-toggle.is-on { color: #ffd88a; border-color: rgba(255, 216, 138, 0.55); background: rgba(255, 200, 110, 0.16); box-shadow: 0 0 14px rgba(255, 200, 110, 0.25); }
+/* Projects button in the creator's top bar: an icon (name kept for screen readers), so the bar never overflows. */
+.lpv-director-head .lpv-projects-link { width: 44px; min-width: 40px; padding: 0; justify-content: center; display: inline-flex; align-items: center; }
+.lpv-director-head .lpv-projects-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- Creator projects page ---- */
+.lpv-creator-home { min-height: 100dvh; box-sizing: border-box; padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: radial-gradient(120% 80% at 10% 0%, #2a1d47 0%, #120f1a 55%, #0d0b12 100%); color: #ece9f4; font-family: inherit; }
+.lpv-creator-home > * { max-width: 1120px; margin-left: auto; margin-right: auto; }
+.lpv-home-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.lpv-home-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.02em; }
+.lpv-creator-home a.lpv-glass-btn { text-decoration: none; opacity: 0.9; }
+.lpv-home-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.lpv-home-hero h1 { margin: 0 0 4px; font-size: clamp(1.6rem, 4vw, 2.3rem); line-height: 1.1; }
+.lpv-home-hero p { margin: 0; color: #b9b3c8; max-width: 52ch; }
+.lpv-home-new { min-height: 48px; display: inline-flex; align-items: center; gap: 8px; padding: 0 20px; border: 0; border-radius: 14px; font: inherit; font-weight: 700; cursor: pointer;
+  color: #fff; background: linear-gradient(135deg, #8b5cf6, #c05df0); box-shadow: 0 8px 24px rgba(139, 92, 246, 0.35); }
+.lpv-home-new:disabled { opacity: 0.6; cursor: default; }
+.lpv-home-new:focus-visible, .lpv-project-open:focus-visible { outline: 2px solid #d9c6ff; outline-offset: 3px; }
+.lpv-home-error, .lpv-home-message { padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); color: #ddd6ea; font-size: 0.9rem; }
+.lpv-home-error { background: rgba(220, 70, 90, 0.18); color: #ffd6dc; }
+.lpv-home-empty { padding: 20px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 18px; background: rgba(255, 255, 255, 0.04); display: grid; gap: 18px; justify-items: start; }
+.lpv-home-empty ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); width: 100%; }
+.lpv-home-empty li { display: grid; gap: 4px; padding: 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); }
+.lpv-home-empty li span { color: #b9b3c8; font-size: 0.88rem; }
+.lpv-home-tools { display: flex; gap: 8px; margin-bottom: 14px; }
+.lpv-home-tools input, .lpv-home-tools select { min-height: 44px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06); color: inherit; font: inherit; padding: 0 12px; }
+.lpv-home-tools input { flex: 1; min-width: 0; }
+.lpv-home-tools select option { color: #111; }
+.lpv-project-grid { list-style: none; margin: 0 auto; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.lpv-project-card { position: relative; display: grid; grid-template-rows: auto 1fr auto; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 18px; background: rgba(255, 255, 255, 0.045); overflow: visible; }
+.lpv-project-card.is-old { opacity: 0.7; }
+.lpv-project-open { display: block; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 18px 18px 0 0; overflow: hidden; }
+.lpv-project-open:disabled { cursor: default; }
+.lpv-project-thumb { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; background: #1b1724; color: #6f6880; }
+/* Laid over the box, so the picture's own height never stretches the card. */
+.lpv-project-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.3s ease; }
+.lpv-project-open:not(:disabled):hover img { transform: scale(1.03); }
+.lpv-project-info { display: grid; gap: 3px; padding: 12px 14px 4px; min-width: 0; }
+.lpv-project-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; }
+.lpv-project-info small { color: #aaa3bb; font-size: 0.8rem; overflow-wrap: anywhere; }
+.lpv-project-badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.lpv-badge { padding: 2px 8px; border-radius: 999px; font-size: 0.74rem; background: rgba(255, 255, 255, 0.08); color: #cfc8de; }
+.lpv-badge.is-online { background: rgba(80, 200, 140, 0.18); color: #a8f0c8; }
+.lpv-project-rename { display: flex; gap: 6px; flex-wrap: wrap; }
+.lpv-project-rename input { flex: 1 1 140px; min-width: 0; min-height: 36px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(0, 0, 0, 0.25); color: inherit; font: inherit; padding: 0 10px; }
+.lpv-project-actions { display: flex; gap: 8px; padding: 10px 14px 14px; align-items: center; }
+.lpv-project-actions > .lpv-chip { flex: 1; min-height: 40px; justify-content: center; }
+.lpv-project-menu { position: relative; }
+.lpv-project-menu > .lpv-chip { min-height: 40px; min-width: 44px; }
+.lpv-project-menu-list { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 5; display: grid; min-width: 190px; padding: 6px; border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14); background: #211c2c; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); }
+.lpv-project-menu-list button { min-height: 44px; text-align: left; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.lpv-project-menu-list button:hover, .lpv-project-menu-list button:focus-visible { background: rgba(255, 255, 255, 0.08); }
+.lpv-project-menu-list .is-danger { color: #ff9aa8; }
+.lpv-home-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 18px; }
+@media (prefers-reduced-motion: reduce) { .lpv-project-thumb img { transition: none; } }
+/* Compact screens (small phones, landscape): four items share the top bar, so the gaps tighten and the
+   round buttons stay 40 px (still easy to tap), leaving the "Creator" title its full width. */
+@media (max-width: 420px), (max-height: 640px) {
+  .lpv-director-head { gap: 4px; }
+  .lpv-director-head :is(.lpv-undo, .lpv-editor-link, .lpv-projects-link) { width: 40px; min-width: 40px; height: 40px; min-height: 40px; padding: 0; }
+  .lpv-director-toggle { min-width: max-content; }
+}
+/* Undo is a round icon everywhere (its name stays for screen readers and as a tooltip), so the top bar fits
+   Creator, Undo, Projects and Viewer on every screen size. */
+.lpv-director-head .lpv-undo:not(.lpv-projects-link) { width: 44px; padding: 0; }
+.lpv-director-head .lpv-undo:not(.lpv-projects-link) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 420px), (max-height: 640px) { .lpv-director-head .lpv-undo:not(.lpv-projects-link) { width: 40px; } }

@@ -15,6 +15,8 @@ type PlacementKey = 'videoPlacements' | 'photoPlacements' | 'textPlacements';
 interface LayerRow { key: string; kind: 'artwork' | 'video' | 'photo' | 'text'; index: number; name: string; thumb?: string }
 
 interface VfxDirectorPanelProps {
+  /** Back to the projects page (asks first when there are unsaved changes). */
+  onProjects?: () => void;
   children?: ReactNode;
   busy?: boolean;
   canUndo: boolean;
@@ -60,6 +62,7 @@ const STEPS: Array<[Step, string]> = [['picture', 'Picture'], ['layers', 'Layers
 const STEP_ICON: Record<Step, IconName> = { picture: 'image', layers: 'layers', look: 'sparkle', save: 'cloud' };
 
 export function VfxDirectorPanel({
+  onProjects,
   children, busy, canUndo, onUndo, previewRevision = 0, onViewMessage, settings, hasTarget,
   photoFrames, videoClips, textLayers, onChangeSettings, onUploadArtwork, onAddVideos, onRemoveVideo,
   onAddPhotos, onRemovePhoto, onReplacePhoto, onReplaceVideo, onAddText, onRemoveText, onClearLayers,
@@ -266,6 +269,8 @@ export function VfxDirectorPanel({
         </button>
         <button type="button" className="lpv-undo" onClick={onUndo} disabled={busy || !canUndo}
           title="Undo last edit" aria-label="Undo edit"><Icon name="undo" /><span>Undo</span></button>
+        {onProjects && <button type="button" className="lpv-undo lpv-projects-link" onClick={onProjects} title="All projects" aria-label="All projects">
+          <Icon name="layers" /><span>Projects</span></button>}
         <a className="lpv-editor-link" href="#/" title="Open the viewer"><Icon name="eye" /><span>Viewer</span></a>
       </div>
 

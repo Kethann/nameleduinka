@@ -18,7 +18,12 @@ function useHashRoute() {
 
 export function App() {
   const hash = resolveAppRoute(location.pathname, useHashRoute());
-  if (hash.startsWith('#/editor')) return <LiquidPaintVfx key="creator-gallery" creator />;
+  // Creator: its front page lists the projects; a new project and each saved project have their own address.
+  if (hash === '#/editor' || hash === '#/editor/') return <LiquidPaintVfx key="creator-home" creator creatorHome />;
+  if (hash.startsWith('#/editor')) {
+    const project = /^#\/editor\/project\/([A-Za-z0-9-]{1,80})$/.exec(hash)?.[1];
+    return <LiquidPaintVfx key={`creator-${project ?? 'new'}`} creator openProject={project} />;
+  }
   // Compatibility workspace for older content; not part of creator navigation.
   if (hash === '#/legacy-editor') {
     return (

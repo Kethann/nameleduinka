@@ -77,7 +77,8 @@ try {
   await page.setViewport({ width: 1440, height: 900 });
   for (const route of accessProtected ? [] : ['/creator', '/creator/gallery']) {
     await page.goto(new URL(route, base).href, { waitUntil: 'networkidle0' });
-    await page.waitForSelector('.lpv-empty-stage');
+    // /creator opens the projects page; /creator/gallery a new project.
+    await page.waitForSelector(route === '/creator' ? '.lpv-creator-home' : '.lpv-empty-stage');
     await page.reload({ waitUntil: 'networkidle0' });
     await page.waitForSelector('.lpv-director');
     assert(await page.$eval('[aria-label="Undo edit"]', (el) => el.disabled));

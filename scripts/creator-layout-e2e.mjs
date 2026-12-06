@@ -13,7 +13,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   const base = server.resolvedUrls.local[0];
-  await page.goto(base + 'creator', { waitUntil: 'networkidle0' });
+  await page.goto(base + 'creator/gallery', { waitUntil: 'networkidle0' });
   await page.waitForSelector('.lpv-empty-stage');
   assert(await page.evaluate(() => {
     const panel = document.querySelector('.lpv-director');

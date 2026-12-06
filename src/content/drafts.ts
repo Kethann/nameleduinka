@@ -68,6 +68,40 @@ export async function saveDraft(d: Draft): Promise<void> {
   await tx('readwrite', (s) => s.put({ ...d, files, updatedAt: Date.now() }));
 }
 
+/**
+ * A full copy of a project under a new id: every media path (they all start with the project id) and the
+ * poster id are renamed, so the copy is independent and editing one never touches the other.
+ */
+export function copyDraft(d: Draft, newId: string, title: string): Draft {
+  const prefix = `${d.id}/`;
+  const rename = (path: string) => (path.startsWith(prefix) ? `${newId}/${path.slice(prefix.length)}` : path);
+  const json = JSON.stringify(d.poster, (_key, value: unknown) => (typeof value === 'string' ? rename(value) : value));
+  const poster = { ...(JSON.parse(json) as Poster), id: d.poster.id === d.id ? newId : d.poster.id, title };
+  const files: Record<string, Blob> = {};
+  for (const [path, blob] of Object.entries(d.files)) files[rename(path)] = blob;
+  return { ...d, id: newId, poster, files, target: d.target ? d.target.slice() : null, updatedAt: Date.now() };
+}
+
+/** Rename a saved project (only its title changes). */
+export async function renameDraft(id: string, title: string): Promise<Draft> {
+  const draft = await getDraft(id);
+  if (!draft) throw new Error('This project is no longer saved.');
+  const clean = title.trim().slice(0, 80);
+  if (!clean) throw new Error('Give the project a name.');
+  const next = { ...draft, poster: { ...draft.poster, title: clean } };
+  await saveDraft(next);
+  return { ...next, updatedAt: Date.now() };
+}
+
+/** Save a copy of a project as a new one and return it. */
+export async function duplicateDraft(id: string): Promise<Draft> {
+  const draft = await getDraft(id);
+  if (!draft) throw new Error('This project is no longer saved.');
+  const copy = copyDraft(draft, `gallery-${crypto.randomUUID()}`, `${draft.poster.title.slice(0, 72)} (copy)`);
+  await saveDraft(copy);
+  return copy;
+}
+
 export async function deleteDraft(id: string): Promise<void> {
   await tx('readwrite', (s) => s.delete(id));
 }

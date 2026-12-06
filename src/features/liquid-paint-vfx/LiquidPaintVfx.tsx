@@ -17,6 +17,7 @@ import { GalleryModeSwitch } from './components/GalleryModeSwitch';
 import { WelcomeArtwork } from './components/WelcomeArtwork';
 import { useGalleryView } from './useGalleryView';
 import { TimelineHud } from './components/TimelineHud';
+import { CreatorHome } from './components/CreatorHome';
 import { useIdle } from './components/useIdle';
 import { VideoPartSheet, type VideoPartChoice } from './components/VideoPartSheet';
 import { extractFrames, frameTimes } from '../../content/videoFrames';
@@ -60,10 +61,14 @@ async function fileToPhotoFrame(file: File): Promise<PhotoFrame> {
   }
 }
 
-export function LiquidPaintVfx({ creator = false }: { creator?: boolean }) {
+export function LiquidPaintVfx({ creator = false, creatorHome = false, openProject }: { creator?: boolean; creatorHome?: boolean; openProject?: string }) {
   const [entry, setEntry] = useState<{ file?: File } | null>(null);
   const [projectRevision, setProjectRevision] = useState(0);
-  if (creator) return <Gallery key={projectRevision} creator onNew={() => setProjectRevision((v) => v + 1)} />;
+  if (creator && creatorHome) return <CreatorHome onOpen={(id) => { location.hash = `#/editor/project/${id}`; }} onNew={() => { location.hash = '#/editor/gallery'; }} />;
+  if (creator) return <Gallery key={projectRevision} creator openProject={openProject} onNew={() => {
+    // A new project from inside a saved one gets the plain new-project address; otherwise start afresh here.
+    if (openProject) location.hash = '#/editor/gallery'; else setProjectRevision((v) => v + 1);
+  }} />;
   if (entry) return <Gallery creator={false} initialFile={entry.file} onHome={() => setEntry(null)} />;
   return <main className="lpv-start">
     <div className="lpv-start-content">
@@ -91,7 +96,7 @@ function StartIcon({ upload = false }: { upload?: boolean }) {
   </svg>;
 }
 
-function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; initialFile?: File; onHome?: () => void; onNew?: () => void }) {
+function Gallery({ creator, initialFile, onHome, onNew, openProject }: { creator: boolean; initialFile?: File; onHome?: () => void; onNew?: () => void; openProject?: string }) {
   // Floating controls shrink after 3 s untouched and come back to full size on any touch.
   const idle = useIdle(3000);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -280,6 +285,15 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
     });
     return () => controller?.setDecorEditing(null);
   }, [creator, handleChangeSettings]);
+  // Opened from the projects page (or its own address): load that saved project once the 3D view exists.
+  const openedProject = useRef(false);
+  useEffect(() => {
+    if (!creator || !openProject || openedProject.current) return;
+    openedProject.current = true;
+    setProjectSelection(openProject);
+    void loadSaved(openProject);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, [creator, openProject]);
   // The viewer's light switch, also kept when a new experience opens.
   useEffect(() => { controllerRef.current?.setLightsOn(lightsOn); }, [lightsOn, opened, scanning]);
   // The item being edited is outlined in the 3D view, with a corner handle to resize it.
@@ -629,6 +643,8 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
         measureDepth: !navigator.webdriver,
       }, (p) => setSaveMessage(`Preparing scan picture… ${Math.round(p)}%`));
       setSavedId(draft.id); setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
+      // The project now has its own address (without reloading), so a refresh or a bookmark reopens it.
+      if (location.hash !== `#/editor/project/${draft.id}`) history.replaceState(history.state, '', `#/editor/project/${draft.id}`);
       // The depth measured while saving shapes the particles right away.
       const depthFile = draft.poster.gallery?.depthMap?.[0] ? draft.files[draft.poster.gallery.depthMap[0].src] : undefined;
       if (depthUrlRef.current) URL.revokeObjectURL(depthUrlRef.current);
@@ -656,7 +672,11 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       targetSource.current = { blob: draft.files[draft.poster.image]!, aspect: draft.poster.aspect };
       setSaveMessage('Loaded finalized experience. Edit and finalize again to update it.');
       setScanPicture(URL.createObjectURL(draft.files[draft.poster.image]!));
-    } catch (error) { ready?.release(); setSaveMessage(error instanceof Error ? error.message : 'Could not load.'); }
+    } catch (error) {
+      ready?.release();
+      const text = error instanceof Error ? error.message : 'Could not load.';
+      setSaveMessage(text); showToast(text);
+    }
     finally { pack?.release(); setSaving(false); }
   };
   const openScanner = () => { if (!saving) { view.stop(); setScanning(true); } };
@@ -672,7 +692,7 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       await deleteDraft(draft.id);
       setSavedDrafts((prev) => prev.filter((d) => d.id !== draft.id));
       setProjectSelection('');
-      if (savedId === draft.id) { onNew?.(); return; }
+      if (savedId === draft.id) { location.hash = '#/editor'; return; }
       setSaveMessage('Project deleted from this browser.');
     } catch (error) { setSaveMessage(error instanceof Error ? error.message : 'Could not delete project.'); }
     finally { setSaving(false); }
@@ -767,6 +787,10 @@ function Gallery({ creator, initialFile, onHome, onNew }: { creator: boolean; in
       />}
 
       {creator && <VfxDirectorPanel
+        onProjects={() => {
+          if (hasChanges && !window.confirm('Go to all projects? Unfinalized changes in this project will be lost.')) return;
+          location.hash = '#/editor';
+        }}
         busy={saving}
         canUndo={canUndo}
         onUndo={undoEdit}

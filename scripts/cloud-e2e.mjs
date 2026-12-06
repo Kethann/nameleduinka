@@ -81,7 +81,7 @@ try {
   creator.on('dialog', (dialog) => dialog.accept());
   const base = 'http://127.0.0.1:5212';
   await creator.setViewport({ width: 390, height: 844 });
-  await creator.goto(base + '/creator', { waitUntil: 'networkidle0' });
+  await creator.goto(base + '/creator/gallery', { waitUntil: 'networkidle0' });
   const click = async (page, text) => { const button = await page.waitForSelector(`button::-p-text(${text})`); await reveal(page, button); await button.evaluate((el) => el.scrollIntoView({ block: 'center' })); await button.click(); };
   await creator.waitForFunction(() => document.querySelector('.lpv-cloud-publishing')?.textContent.includes('Online library ready'));
   assert(await creator.$eval('button::-p-text(Publish finalized project)', (el) => el.disabled));

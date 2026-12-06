@@ -223,12 +223,13 @@ try {
   assert.equal(first.poster.gallery.settings.photoPlacements[0].width, 1.2);
   console.log('PASS: finalization compiles a target and persists full settings, video and photo assets');
 
+  // After saving, the page address is the project's own, so a refresh reopens it straight away.
+  assert.equal(await page.evaluate(() => location.hash), `#/editor/project/${first.id}`);
   await page.reload({ waitUntil: 'networkidle0' });
-  await page.waitForSelector('[aria-label="Reopen saved gallery"]');
-  await page.select('[aria-label="Reopen saved gallery"]', first.id);
   await page.waitForFunction(() => document.querySelector('#wall-message')?.value === 'Every moment matters');
   await page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('Loaded finalized experience'));
   assert.equal(await page.$eval('[aria-label="Experience title"]', (el) => el.value), 'A finalized memory');
+  await page.waitForSelector('.lpv-toast', { hidden: true });
   await selectLayer('photo:0');
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lpv-layer-controls .lpv-slider')]
     .find((el) => el.querySelector('span')?.textContent === 'Layer up / down').querySelector('input').value), '0.25');
@@ -409,22 +410,52 @@ try {
   await page.waitForFunction(() => window.newestFeed.getTracks().every((track) => track.readyState === 'ended'));
   console.log('PASS: a late camera permission result cannot replace a newer feed; leaving stops the live stream');
   console.log('PASS: viewer scans the finalized draft, opens its saved media, supports phone/landscape modes and camera-denied fallback');
+  // The creator opens on its projects page: the saved project is listed with its picture and contents.
   await page.goto(server.resolvedUrls.local[0] + 'creator', { waitUntil: 'networkidle0' });
-  await page.waitForSelector('.lpv-empty-stage');
+  await page.waitForSelector('.lpv-creator-home .lpv-project-card');
   assert.equal(await page.$('.editor'), null, 'Creator opens the VFX workspace, not the older studio');
-  await page.select('[aria-label="Reopen saved gallery"]', (await readDrafts())[0].id);
+  const savedTitle = (await readDrafts())[0].poster.title;
+  assert.equal(await page.$eval('.lpv-project-title', (el) => el.textContent), savedTitle);
+  assert(await page.$eval('.lpv-project-thumb img', (el) => el.complete && el.naturalWidth > 0), 'The card shows the scan picture');
+  await page.setViewport({ width: 390, height: 844 });
+  await page.screenshot({ path: '.e2e/creator-home-phone.png' });
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.screenshot({ path: '.e2e/creator-home-desktop.png' });
+  // Duplicate, rename the copy, then delete it (with a confirmation) from the projects page.
+  await page.click('.lpv-project-menu > .lpv-chip');
+  await page.click('.lpv-project-menu-list button::-p-text(Duplicate)');
+  await page.waitForFunction(() => document.querySelectorAll('.lpv-project-card').length === 2);
+  assert.equal((await readDrafts()).length, 2);
+  const copyCard = await page.waitForSelector(`.lpv-project-card:has(.lpv-project-title[title="${savedTitle} (copy)"])`);
+  await (await copyCard.$('.lpv-project-menu > .lpv-chip')).click();
+  await page.click('.lpv-project-menu-list button::-p-text(Rename)');
+  await page.$eval('[aria-label="Project name"]', (el) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'Second memory'); el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.click('.lpv-project-rename button[type="submit"]');
+  await page.waitForSelector('.lpv-project-title[title="Second memory"]');
+  const renamed = await page.waitForSelector('.lpv-project-card:has(.lpv-project-title[title="Second memory"])');
+  page.once('dialog', (dialog) => dialog.accept());
+  await (await renamed.$('.lpv-project-menu > .lpv-chip')).click();
+  await page.click('.lpv-project-menu-list button::-p-text(Delete)');
+  await page.waitForFunction(() => document.querySelectorAll('.lpv-project-card').length === 1);
+  assert.equal((await readDrafts()).length, 1);
+  // Open the project: it loads straight into the editor at its own address.
+  await page.click('.lpv-project-actions > .lpv-chip');
   await page.waitForFunction(() => document.querySelector('.lpv-finalize')?.textContent.includes('Loaded finalized experience'));
+  assert(await page.evaluate(() => location.hash.startsWith('#/editor/project/gallery-')));
   page.once('dialog', (dialog) => dialog.dismiss());
   await click('Delete project');
   assert.equal((await readDrafts()).length, 1, 'Cancel must preserve project and media');
   page.once('dialog', (dialog) => dialog.accept());
   await click('Delete project');
-  await page.waitForFunction(() => !!document.querySelector('.lpv-empty-stage'));
+  // Deleting the open project returns to the projects page, now empty with its first-steps guide.
+  await page.waitForSelector('.lpv-home-empty');
   assert.equal((await readDrafts()).length, 0, 'Confirmed deletion removes the IndexedDB project and media');
   await page.setViewport({ width: 390, height: 844 });
   await page.screenshot({ path: '.e2e/creator-empty-phone.png' });
   await page.setViewport({ width: 1440, height: 900 });
   await page.screenshot({ path: '.e2e/creator-empty-desktop.png' });
-  console.log('PASS: unified creator routes, empty target-first start and confirmed project deletion with cancellation');
+  await click('Start your first project');
+  await page.waitForSelector('.lpv-empty-stage');
+  console.log('PASS: creator projects page (list, picture, duplicate, rename, delete, open by address), empty target-first start and confirmed project deletion with cancellation');
   assert.deepEqual(errors, []);
 } finally { await browser?.close(); await server.httpServer.close(); }
