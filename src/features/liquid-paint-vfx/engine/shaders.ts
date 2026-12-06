@@ -698,27 +698,8 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
         float dof = (uGhost > 0.0 ? 1.4 : 0.0) + edgeSoft * (0.6 + 1.6 * depthAmt);
         vec4 tex = dof > 0.15 ? mediaSoft(m, dof) : media(m);
         tex.rgb = mix(tex.rgb, vec3(1.0, 0.97, 0.9), pen * 0.7);
-        // Soft colour glitch, like a gentle RGB split: magenta and cyan fringes that live mostly at the
-        // frame's edges. Echoes keep a light, slowly breathing split; the layer itself only shows it
-        // softly as it appears and as it fades away. No sliced rows or jumps: never harsh.
-        float edgeBand = 1.0 - smoothstep(0.0, 0.22, max(inside, 0.0));
-        float breatheG = 0.75 + 0.25 * sin(uTime * 1.3 + uSeed * 5.0);
-        float glitch = uGhost > 0.0
-          ? (0.35 + 0.65 * edgeBand) * breatheG
-          : ((1.0 - smoothstep(0.0, 0.12, uProgress)) + smoothstep(0.84, 1.0, uProgress)) * (0.25 + 0.75 * edgeBand)
-            // Soft colour split on the edges as the layer goes deeper (never in the middle of the picture).
-            + edgeBand * (0.3 + 0.7 * smoothstep(0.25, 0.9, uProgress)) * 0.8;
-        if (glitch > 0.01) {
-          // Echoes carry a wider colour-glitch split (like a film-title ghost); the layer itself stays gentle.
-          vec2 split = vec2(uGhost > 0.0 ? 0.017 : 0.0045, uGhost > 0.0 ? 0.004 : 0.0018) * glitch;
-          vec4 cr = media(m + split);
-          vec4 cb = media(m - split);
-          // Blend towards the split instead of replacing the picture, so colours stay true.
-          vec3 shifted = vec3(cr.r, tex.g, cb.b);
-          // Echo fringes a little stronger: the red and blue copies push further apart.
-          if (uGhost > 0.0) shifted += (vec3(cr.r, 0.0, cb.b) - vec3(tex.r, 0.0, tex.b)) * 0.35;
-          tex = vec4(mix(tex.rgb, shifted, 0.85), max(tex.a, max(cr.a, cb.a) * 0.6));
-        }
+        // No colour split / glitch: offset red and blue copies drew coloured double lines on the edges.
+        // Layers and echoes keep only their soft, out-of-focus edges and the soft colour tint.
         float inRect = step(0.0, inside);
 
         // Soft, smoky edge: the picture melts into the smoke over a band, never a cut line.

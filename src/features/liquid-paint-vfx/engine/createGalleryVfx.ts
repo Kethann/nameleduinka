@@ -1068,6 +1068,17 @@ export function createGalleryVfx(
   let lastPoseFilterAt = 0;
   let poseLock = 0; // 0 -> 1 while the first lock glides in
   let anchorLocked = false; // Camera view: the settled first lock holds until the animation completes
+  /** Back to the very start and playing: layers, videos and sound restart; the final picture is hidden again. */
+  const restartFromStart = () => {
+    progress = 0;
+    holding = false;
+    anchorLocked = false;
+    playing = true;
+    mediaQueue.setPlaying(true);
+    mediaQueue.restart();
+    soundtrack.restart();
+    pictureHide = settings.targetVideo ? 0 : 1;
+  };
   const posePos = new THREE.Vector3();
   const poseQuat = new THREE.Quaternion();
   const canvasCenterWorld = new THREE.Vector3();
@@ -1784,19 +1795,12 @@ export function createGalleryVfx(
       playing = p;
       // Play always moves on: past the halfway hold (the viewer has no Return Paint), or from the start once finished.
       if (p) holding = false;
-      if (p && progress >= 0.99) progress = 0;
+      // Play after the end starts again from the beginning, exactly like Replay (videos, sound, hidden picture).
+      if (p && progress >= 0.99) restartFromStart();
     },
 
     replay() {
-      progress = 0;
-      holding = false;
-      anchorLocked = false;
-      playing = true;
-      mediaQueue.setPlaying(true);
-      mediaQueue.restart();
-      soundtrack.restart();
-      // From the very start: the final picture stays hidden until the layers have played.
-      pictureHide = settings.targetVideo ? 0 : 1;
+      restartFromStart();
     },
 
     setSoundtrack(url: string | null) {

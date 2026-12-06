@@ -80,6 +80,10 @@
   bottom: max(12px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
+  /* Centred from the middle, a box may only use half the screen and would wrap Play/Pause onto a second
+     row, under the Camera/Hand switch. Keep one row at its own width. */
+  width: max-content;
+  flex-wrap: nowrap;
 }
 
 .lpv-viewer-nav button,

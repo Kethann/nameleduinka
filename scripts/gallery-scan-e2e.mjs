@@ -101,6 +101,19 @@ try {
   await click('Experience it');
   await page.waitForSelector('.lpv-viewer-nav');
   assert.equal(await page.$('.lpv-director'), null);
+  // The whole run plays through without stopping halfway, ends on the revealed final picture with Play
+  // showing, and Play then starts cleanly from the beginning (picture hidden again, Pause showing).
+  const host = (key) => page.$eval('.lpv-canvas-host', (el, k) => el.dataset[k], key);
+  await page.waitForFunction(() => Number(document.querySelector('.lpv-canvas-host')?.dataset.progress) >= 0.999, { timeout: 240000, polling: 500 });
+  await page.waitForFunction(() => Number(document.querySelector('.lpv-canvas-host')?.dataset.pictureHide) <= 0.02, { timeout: 20000 });
+  await page.waitForSelector('.lpv-viewer-playback button::-p-text(Play)', { timeout: 5000 });
+  await page.screenshot({ path: '.e2e/gallery-viewer-end.png' });
+  // The Play button must be the element really under the finger (not covered by the Camera/Hand switch).
+  assert(await page.$eval('.lpv-play-toggle', (b) => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), 'Play/Pause is not covered on a phone');
+  await click('Play'); await new Promise((r) => setTimeout(r, 500));
+  assert(Number(await host('progress')) < 0.06, 'Play after the end starts from the beginning');
+  assert(Number(await host('pictureHide')) > 0.9, 'The final picture is hidden again at the new start');
+  assert(await page.$('.lpv-viewer-playback button::-p-text(Pause)'), 'Play after the end is playing');
   await click('Home'); await page.waitForSelector('.lpv-start');
   await click('Scan image'); await page.waitForSelector('.lpv-scan-card');
   await click('Close'); await page.waitForSelector('.lpv-start');
