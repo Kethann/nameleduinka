@@ -819,20 +819,29 @@ export function createLayerShaderMaterial(tex: THREE.Texture, lowTier: boolean):
           float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
           col = mix(col, vec3(l) * 1.1 + col * 0.12, 0.38) * 1.08;
         }
-        // Film light leak, part 2: soft colours drift slowly along the see-through band, lighting it like a
-        // light leak on film (screen blend, so it only ever brightens). They come and go, never covering the
-        // whole edge at once (no streaks or rays). Each layer has its own two colours. Only a few sines.
-        if (leakBand > 0.002) {
-          float lt = uTime * 0.16 + uSeed * 5.0;
-          vec2 q = m * vec2(uAspect / max(uAspect, 1.0), 1.0);
-          float wave = sin(q.x * 3.1 + lt * 1.3 + sin(q.y * 2.4 - lt) * 1.6) * 0.5 + 0.5;
-          float wave2 = sin(q.y * 2.7 - lt * 0.9 + sin(q.x * 1.9 + lt * 0.7) * 1.4 + uSeed) * 0.5 + 0.5;
-          float cover = smoothstep(0.55, 1.05, wave * 0.6 + wave2 * 0.55);
-          vec3 lc = mix(uLeakA, uLeakB, smoothstep(0.2, 0.8, wave2));
-          float leakAmt = leakBand * cover * 0.75 * smoothstep(0.08, 0.3, uProgress);
-          // Only a soft tint of the picture's own pixels inside the fade: no light is added where the picture is
-          // already see-through, so there is never a glowing rim or edge line.
-          col = mix(col, 1.0 - (1.0 - col) * (1.0 - clamp(lc * 0.9, 0.0, 1.0)), clamp(leakAmt, 0.0, 1.0) * 0.6);
+        // Film colour, part 2: an oil-slick / thin-film shimmer that follows the picture's own contours (like
+        // light on old film), not a coloured line or border. It lives where the layer is spreading in (the soft
+        // front of its reveal) and in the soft see-through edge band; the middle of a settled layer stays clean.
+        // The hue comes from the picture's brightness, so the colour bands run along its shapes; strongest on its
+        // edges, a light haze on flat areas. It only tints the picture's own pixels: no light, no added alpha.
+        float spreadFront = (uGhost <= 0.0 && uText.w < -0.5)
+          ? sqrt(clamp(4.0 * reveal * (1.0 - reveal), 0.0, 1.0)) * (1.0 - smoothstep(0.32, 0.5, uProgress)) * uLeak : 0.0;
+        float iriZone = clamp(max(leakBand, spreadFront), 0.0, 1.0);
+        if (iriZone > 0.002) {
+          float st = 0.006;
+          vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+          float l0 = dot(mediaSoft(m, 1.2).rgb, lw);
+          float lx = dot(mediaSoft(m + vec2(st / max(uAspect, 0.2), 0.0), 1.2).rgb, lw);
+          float ly = dot(mediaSoft(m + vec2(0.0, st), 1.2).rgb, lw);
+          float contour = smoothstep(0.012, 0.09, length(vec2(lx - l0, ly - l0)));
+          float phase = l0 * 2.4 + (smoke - 0.5) * 0.9 + uTime * 0.04 + uSeed * 1.7;
+          vec3 irid = 0.5 + 0.5 * cos(6.28318 * (phase + vec3(0.0, 0.33, 0.67)));
+          // Keep it in film colours: pulled toward this layer's own two leak colours, a little muted.
+          irid = mix(irid, mix(uLeakA, uLeakB, irid.g), 0.35);
+          irid = mix(vec3(dot(irid, lw)), irid, 0.85);
+          float iriAmt = iriZone * mix(0.3, 1.0, contour) * smoothstep(0.03, 0.15, uProgress);
+          col = mix(col, col * (0.3 + 1.4 * irid), iriAmt * 0.8);
+          col += irid * contour * iriAmt * 0.12;
         }
         // Colour glow: soft light in the layer's own colours blooms at random places and random moments
         // (two independent rhythms, only some cycles light up), spilling a little past the edges.
