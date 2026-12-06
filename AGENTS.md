@@ -73,7 +73,7 @@ A web AR platform. Pointing a phone at a printed poster, photo, painting or gift
 
 **Film colour follows the picture's contours while a layer spreads in (2026-12-06):**
 - **Thin-film / oil-slick colour (owner's reference):** the layer light leak no longer paints drifting colour waves in the edge band (they read as colour lines/borders). Instead, wherever a layer is spreading in (the soft front of its reveal, any entrance except text and echoes) and in its soft see-through edge band, the picture gets an iridescent film colour whose hue comes from its own brightness, so the colour bands run along its shapes, strongest on contours (brightness gradient from two extra blurred reads) and a light haze on flat areas. Pulled toward the layer's two film colours, slightly muted, tints only (no added light or alpha). It fades out once the layer has settled (progress 0.32-0.5), so the centre of a settled layer stays clean. Still under the "Light leaks on layer edges" switch. Extra reads only inside that zone.
-- **Released:** pending.
+- **Released:** commit bfb8313 (Kethan only), pushed to `origin/master`; `arx` Worker version fd75c0bd-6c57-423d-9ef2-fc4a53967b6f deployed; `npm run check` (creator-layout focus flake passed on re-run) and the live deployment smoke test passed.
 
 **No edge glitches, Play/Pause never covered on phones, clean end and restart (2026-12-06):**
 - **Edge glitches removed:** the layer shader still had a sharp RGB split (red/blue copies offset by unblurred reads, wider on echoes) that drew coloured double lines along every edge. Removed entirely; layers and echoes keep only soft out-of-focus edges and the soft colour tint. (Also cheaper: two texture reads fewer per pixel.)
